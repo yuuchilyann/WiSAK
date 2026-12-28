@@ -25,7 +25,7 @@ fn check(code: u32) -> Result<(), ScanError> {
         c if c == ERROR_ACCESS_DENIED.0 => Err(ScanError::LocationDenied),
         c if c == ERROR_SERVICE_NOT_ACTIVE.0 => Err(ScanError::ServiceStopped),
         c if c == ERROR_NDIS_DOT11_POWER_STATE_INVALID.0 => Err(ScanError::RadioOff),
-        c => Err(ScanError::Os(c)),
+        c => Err(ScanError::Os(c.into())),
     }
 }
 
@@ -220,6 +220,7 @@ impl Client {
                 primary_khz: e.ulChCenterFrequency,
                 privacy: e.usCapabilityInformation & 0x10 != 0,
                 ies,
+                summary: None,
                 connected: connected == Some(e.dot11Bssid),
             }
         });
@@ -302,6 +303,8 @@ pub fn presence() -> Result<Presence, ScanError> {
         // Unreadable: assume on, and let the scan report what is wrong.
         radio: client.phys(&i.guid).map_or(Radio::On, |p| radio(&p)),
         generation: client.generation(&i.guid),
+        // Windows does not list an adapter's bands.
+        six: None,
         name: i.name,
         connected: i.connected,
     });
@@ -350,7 +353,7 @@ pub fn set_radio(id: AdapterId, on: bool) -> Result<(), ScanError> {
         });
         // Here "access denied" is about the switch, not about location.
         result.map_err(|e| match e {
-            ScanError::LocationDenied => ScanError::Os(ERROR_ACCESS_DENIED.0),
+            ScanError::LocationDenied => ScanError::Os(ERROR_ACCESS_DENIED.0.into()),
             e => e,
         })?;
     }

@@ -1,10 +1,10 @@
 # WiSAK
 
-WiFi Signal Analysis Kit for Windows, written in Rust: see which channels
+WiFi Signal Analysis Kit for Windows and macOS, written in Rust: see which channels
 nearby WiFi networks use, how they overlap, and which channel your router
 should move to, and why.
 
-> Status: early release, Windows only. macOS is planned for v0.2.
+> Status: early release for Windows and macOS.
 
 ![Channel graph, channel advice and network list](docs/images/channels.png)
 
@@ -48,10 +48,16 @@ should move to, and why.
 
 ## Install
 
+The downloads are not signed with a paid certificate, so Windows and macOS both
+warn on the first start. Only continue if you downloaded WiSAK from this page;
+each download has a `.sha256` file to compare.
+
+### Windows
+
 1. Download `wisak-<version>-windows-x64.zip` from [Releases](../../releases)
    and extract it anywhere.
-2. Run `wisak.exe`. It is not code-signed, so Windows SmartScreen may warn on
-   the first start ("More info" → "Run anyway").
+2. Run `wisak.exe`. Windows SmartScreen may warn on the first start
+   ("More info" → "Run anyway").
 3. Windows only returns scan results when Location services are on and desktop
    apps may use them. If they are off, WiSAK explains this and opens the right
    settings page.
@@ -59,6 +65,21 @@ should move to, and why.
 Requires Windows 10 or later. Administrator rights are not needed; only enabling
 a disabled adapter shows the Windows administrator prompt. Nothing is installed:
 delete the folder to remove it.
+
+### macOS
+
+1. Download `wisak-<version>-macos-universal.zip` from [Releases](../../releases),
+   open it, and drag `WiSAK.app` into the Applications folder.
+2. Open `WiSAK.app`. macOS says it cannot check the app. Close the message
+   without moving the app to the Trash.
+3. Open System Settings → Privacy & Security, scroll down, click
+   **Open Anyway** next to WiSAK, and confirm. This is needed only once per
+   version ([Apple's instructions](https://support.apple.com/en-us/102445)).
+4. In WiSAK, click **Allow location** and allow it. macOS shares network names
+   only with apps that may use location; WiSAK does not read your location.
+
+Requires macOS 11 or later, on Intel or Apple silicon. Tested on a MacBook Air
+only. To remove it, delete the app.
 
 ## Build
 
@@ -69,6 +90,14 @@ cargo run -- --demo=off                  # also: disabled, none, switch, two, mi
 cargo run --bin wisak-scan -- --mask     # print one scan, names hidden
 cargo test
 .\scripts\package.ps1                    # dist\wisak-<version>-windows-x64.zip
+```
+
+On macOS `cargo run` opens the window but cannot scan, because only an app may
+ask for location. Build the app instead:
+
+```sh
+scripts/bundle-macos.sh && open dist/WiSAK.app
+scripts/package-macos.sh                 # dist/wisak-<version>-macos-universal.zip
 ```
 
 Text for the window is in [`locales/`](locales), one file per language. To add
@@ -82,7 +111,8 @@ one, copy `en.yml`, translate the values, and add the language to `Lang` in
   or reads saved passwords. Makers are looked up in a built-in list.
 - Scan results are never saved. WiSAK stores its settings, window layout and the
   names you give to networks, together with those networks' addresses (BSSIDs),
-  in `%APPDATA%\wisak`.
+  in `%APPDATA%\wisak` on Windows and `~/Library/Application Support/wisak` on
+  macOS.
 - SSIDs and BSSIDs can reveal where you are. Tick **Hide names** (or use
   `--mask`) before sharing a screenshot or attaching one to an issue.
 

@@ -41,7 +41,11 @@ impl Network {
         let band = Band::of(primary)?;
         let channel = band.channel(primary);
         let info = ie::parse(&b.ies);
-        let span = info.span(band, primary);
+        let summary = b.summary.filter(|_| b.ies.is_empty());
+        let span = match summary {
+            Some(s) => Span::block(band, primary, s.width),
+            None => info.span(band, primary),
+        };
         Some(Network {
             ssid: printable(&b.ssid),
             bssid: b.bssid,
@@ -52,9 +56,9 @@ impl Network {
             primary,
             span: span.unwrap_or(Span::new(primary, 20)),
             odd: span.is_none() || (info.primary.is_some() && info.primary != channel),
-            generation: info.generation,
+            generation: summary.map_or(info.generation, |s| s.generation),
             load: info.load,
-            security: info.security(b.privacy),
+            security: summary.map_or_else(|| info.security(b.privacy), |s| s.security),
             maker: info.maker.or_else(|| vendor::lookup(b.bssid).map(String::from)),
             model: info.model,
             connected: b.connected,
@@ -121,6 +125,7 @@ pub fn merge(known: &mut Vec<Network>, scan: &[Bss]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scan::Summary;
 
     fn bss(id: u8, mhz: u32) -> Bss {
         Bss {
@@ -130,6 +135,7 @@ mod tests {
             primary_khz: mhz * 1000,
             privacy: true,
             ies: Vec::new(),
+            summary: None,
             connected: id == 1,
         }
     }
@@ -145,6 +151,19 @@ mod tests {
         merge(&mut list, &[bss(2, 2462)]);
         merge(&mut list, &[bss(2, 2462)]);
         assert_eq!(list.len(), 1);
+    }
+
+    #[test]
+    fn a_summary_replaces_missing_elements() {
+        let summary = Summary { width: 80, generation: Generation::Wifi6, security: "WPA3" };
+        let mut b = Bss { summary: Some(summary), ..bss(2, 5200) };
+        let n = Network::new(&b).unwrap();
+        assert_eq!((n.span, n.odd), (Span::new(5210, 80), false));
+        assert_eq!((n.generation, n.security), (Generation::Wifi6, "WPA3"));
+        // The elements themselves say more, so they win.
+        b.ies = vec![45, 0];
+        let n = Network::new(&b).unwrap();
+        assert_eq!((n.span.width, n.generation), (20, Generation::Wifi4));
     }
 
     #[test]

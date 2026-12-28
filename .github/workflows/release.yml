@@ -1,38 +1,61 @@
 name: Release
 
-# Pushing a tag such as v0.1.0 builds the package and creates a draft
+# Pushing a tag such as v0.1.0 builds the packages and creates a draft
 # release; the owner reviews it and publishes it on GitHub. Started by hand it
-# only builds the package, to try it out, and creates no release.
+# only builds the packages, to try them out, and creates no release.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
 
 jobs:
-  release:
+  windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build and package
-        env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-        run: ./scripts/package.ps1 -Tag $env:TAG
-      - name: Keep the package
-        if: github.ref_type != 'tag'
-        uses: actions/upload-artifact@v4
+      - run: ./scripts/package.ps1 -Tag $env:TAG
+      - uses: actions/upload-artifact@v4
         with:
-          name: package
-          path: dist/*
+          name: windows
+          path: dist/*.zip*
+          if-no-files-found: error
           retention-days: 7
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - run: scripts/package-macos.sh "$TAG"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*.zip*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
       - name: Create a draft release
-        if: github.ref_type == 'tag'
         env:
-          TAG: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          $files = (Get-ChildItem dist -File).FullName
-          gh release create $env:TAG $files --draft --title "WiSAK $env:TAG" --generate-notes
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$TAG" dist/* --draft --verify-tag --title "WiSAK $TAG" --generate-notes

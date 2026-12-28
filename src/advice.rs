@@ -261,6 +261,7 @@ mod tests {
                 primary_khz: mhz * 1000,
                 privacy: true,
                 ies: if *seg0 == 0 { vec![] } else { ie(192, &[1, *seg0, 0, 0, 0]) },
+                summary: None,
                 connected: false,
             })
             .collect();

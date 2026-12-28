@@ -1,4 +1,4 @@
-"""Collect the licenses of everything built into wisak.exe.
+"""Collect the licenses of everything built into the Windows and macOS programs.
 
 Writes THIRD-PARTY-LICENSES.txt, which ships next to the program. With --check
 it only fails when the file is out of date. Needs cargo and the crates that
@@ -14,15 +14,21 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "THIRD-PARTY-LICENSES.txt"
-TARGET = "x86_64-pc-windows-msvc"
+TARGETS = ("x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-apple-darwin")
 NAMES = ("license", "licence", "copying", "unlicense", "notice", "copyright", "ofl", "ufl")
 RULE = "=" * 78
 
 
 def shipped() -> list[dict]:
+    """Packages linked into the program on any of the targets."""
+    packages = {p["id"]: p for target in TARGETS for p in linked(target)}
+    return sorted(packages.values(), key=lambda p: (p["name"], p["version"]))
+
+
+def linked(target: str) -> list[dict]:
     """Packages linked into the program, without build scripts' own needs."""
     command = ["cargo", "metadata", "--format-version", "1", "--locked"]
-    command += ["--filter-platform", TARGET]
+    command += ["--filter-platform", target]
     result = subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE)
     data = json.loads(result.stdout)
     nodes = {n["id"]: n for n in data["resolve"]["nodes"]}
@@ -36,8 +42,7 @@ def shipped() -> list[dict]:
             if any(k["kind"] is None for k in dep["dep_kinds"]):
                 queue.append(dep["pkg"])
     found.remove(data["resolve"]["root"])
-    packages = [p for p in data["packages"] if p["id"] in found]
-    return sorted(packages, key=lambda p: (p["name"], p["version"]))
+    return [p for p in data["packages"] if p["id"] in found]
 
 
 def texts(package: dict) -> list[str]:

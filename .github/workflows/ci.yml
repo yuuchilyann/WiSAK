@@ -35,11 +35,27 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked
 
-  # No scanning on macOS yet; this keeps the shared code building there.
+  # The runner has no WiFi, so this checks building and the app bundle, not scanning.
   macos:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: scripts/package-macos.sh
+      # Unpack the download as a user would. It must stay open without WiFi, too.
+      - run: |
+          cd "$(mktemp -d)"
+          ditto -x -k "$GITHUB_WORKSPACE"/dist/wisak-*-macos-universal.zip .
+          cd wisak-*
+          ls -l
+          codesign --verify --strict --verbose=2 WiSAK.app
+          lipo WiSAK.app/Contents/MacOS/wisak -verify_arch arm64 x86_64
+          open WiSAK.app
+          sleep 10
+          pgrep -x wisak

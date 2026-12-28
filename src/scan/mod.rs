@@ -6,12 +6,19 @@ use crate::ie::Generation;
 
 #[cfg(windows)]
 mod device;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub use self::{
     device::enable_device,
     windows::{presence, scan, set_radio, signal},
+};
+
+#[cfg(target_os = "macos")]
+pub use self::macos::{
+    Permission, permission, presence, request_location, scan, set_radio, signal,
 };
 
 /// One BSS (one radio of one access point, for one SSID).
@@ -24,8 +31,18 @@ pub struct Bss {
     /// Center of the 20 MHz primary channel.
     pub primary_khz: u32,
     pub privacy: bool,
+    /// Information elements; may be empty where the system does not give them.
     pub ies: Vec<u8>,
+    /// What the system itself says, used when `ies` is empty.
+    pub summary: Option<Summary>,
     pub connected: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Summary {
+    pub width: u32,
+    pub generation: Generation,
+    pub security: &'static str,
 }
 
 #[derive(Debug, Clone)]
@@ -58,8 +75,17 @@ pub struct AdapterStatus {
     pub id: AdapterId,
     pub name: String,
     pub generation: Option<Generation>,
+    /// Whether it receives 6 GHz, when the system says so directly.
+    pub six: Option<bool>,
     pub radio: Radio,
     pub connected: bool,
+}
+
+impl AdapterStatus {
+    /// False only means "not known".
+    pub fn cannot_see_6ghz(&self) -> bool {
+        self.six.map_or_else(|| cannot_see_6ghz(self.generation), |six| !six)
+    }
 }
 
 /// The adapter is older than WiFi 6, so it cannot receive 6 GHz. False only
@@ -100,12 +126,15 @@ pub enum ScanError {
     /// WiFi is switched off.
     RadioOff,
     Unsupported,
-    Os(u32),
+    Os(i64),
 }
 
 impl fmt::Display for ScanError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            ScanError::LocationDenied if cfg!(target_os = "macos") => {
+                write!(f, "access denied: only the app, with Location Services allowed, can scan")
+            }
             ScanError::LocationDenied => write!(
                 f,
                 "access denied: turn on Location services and \"Let desktop apps access your \
@@ -114,29 +143,29 @@ impl fmt::Display for ScanError {
             ScanError::ServiceStopped => write!(f, "the WLAN AutoConfig service is not running"),
             ScanError::RadioOff => write!(f, "WiFi is turned off"),
             ScanError::Unsupported => write!(f, "scanning is not supported on this platform yet"),
-            ScanError::Os(code) => write!(f, "Windows error {code}"),
+            ScanError::Os(code) => write!(f, "system error {code}"),
         }
     }
 }
 
 impl std::error::Error for ScanError {}
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn scan(_request: bool, _only: Option<AdapterId>) -> Result<Vec<Adapter>, ScanError> {
     Err(ScanError::Unsupported)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn presence() -> Result<Presence, ScanError> {
     Err(ScanError::Unsupported)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn signal(_id: AdapterId) -> Option<i32> {
     None
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn set_radio(_id: AdapterId, _on: bool) -> Result<(), ScanError> {
     Err(ScanError::Unsupported)
 }

@@ -11,9 +11,10 @@ use wisak::advice::{self, Advice, Crowding, Rating};
 use wisak::channel::Band;
 use wisak::model::{self, Network};
 use wisak::motion::{self, Detector};
+#[cfg(target_os = "macos")]
+use wisak::scan;
 use wisak::scan::{
-    self, Adapter, AdapterId, AdapterStatus, DisabledAdapter, EnableError, Presence, Radio,
-    ScanError,
+    Adapter, AdapterId, AdapterStatus, DisabledAdapter, EnableError, Presence, Radio, ScanError,
 };
 use wisak::vendor;
 
@@ -65,11 +66,13 @@ fn describe(a: &AdapterStatus) -> String {
     let mut parts = Vec::new();
     if let Some(g) = a.generation {
         parts.push(g.label().into());
-        parts.push(if scan::cannot_see_6ghz(a.generation) {
-            t!("adapter.no_6")
-        } else {
-            t!("adapter.maybe_6")
-        });
+    }
+    if a.cannot_see_6ghz() {
+        parts.push(t!("adapter.no_6"));
+    } else if a.six == Some(true) {
+        parts.push(t!("adapter.yes_6"));
+    } else if a.generation.is_some() {
+        parts.push(t!("adapter.maybe_6"));
     }
     if a.radio != Radio::On {
         parts.push(t!("adapter.off"));
@@ -115,6 +118,8 @@ pub struct App {
     last_motion: Option<Instant>,
     scanning: bool,
     last_scan: Option<Instant>,
+    #[cfg(target_os = "macos")]
+    location_allowed: bool,
 }
 
 impl App {
@@ -157,6 +162,8 @@ impl App {
             last_motion: None,
             scanning: false,
             last_scan: None,
+            #[cfg(target_os = "macos")]
+            location_allowed: false,
         }
     }
 
@@ -496,9 +503,7 @@ impl App {
             }
             // The state is about to follow; the scan just noticed it first.
             (Some(ScanError::RadioOff), _) => (t!("problem.radio"), "".into()),
-            (Some(ScanError::LocationDenied), _) => {
-                (t!("problem.location"), t!("problem.location_detail"))
-            }
+            (Some(ScanError::LocationDenied), _) => (t!("problem.location"), location_detail()),
             (Some(ScanError::ServiceStopped), _) => {
                 (t!("problem.service"), t!("problem.service_detail"))
             }
@@ -512,7 +517,6 @@ impl App {
             (None, Some(_)) if self.last_scan.is_none() => (t!("problem.first_scan"), "".into()),
             (None, Some(_)) => return false,
         };
-        #[cfg(windows)]
         let location =
             radio.is_some_and(|r| r.1 == Radio::On) && error == Some(&ScanError::LocationDenied);
         let mut command = None;
@@ -523,12 +527,8 @@ impl App {
             if !detail.is_empty() {
                 ui.label(detail);
             }
-            #[cfg(windows)]
-            if location && ui.button(t!("problem.open_settings")).clicked() {
-                // The Settings page only; WiSAK never changes the setting itself.
-                let _ = std::process::Command::new("explorer.exe")
-                    .arg("ms-settings:privacy-location")
-                    .spawn();
+            if location {
+                location_button(ui);
             }
             if let Some((id, Radio::Off)) = radio {
                 let button = egui::Button::new(t!("radio.turn_on"));
@@ -562,9 +562,7 @@ impl App {
             let source = &self.sources[self.current];
             for band in BANDS {
                 let count = source.networks.iter().filter(|n| n.band == band).count();
-                let blind = band == Band::Ghz6
-                    && scan::cannot_see_6ghz(source.status.generation)
-                    && count == 0;
+                let blind = band == Band::Ghz6 && source.status.cannot_see_6ghz() && count == 0;
                 let text = if blind {
                     t!("band.tab_blind", band = band.label())
                 } else {
@@ -657,7 +655,7 @@ impl App {
             card(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(match self.band {
-                    Band::Ghz6 if scan::cannot_see_6ghz(source.status.generation) => {
+                    Band::Ghz6 if source.status.cannot_see_6ghz() => {
                         t!("band.blind_6")
                     }
                     Band::Ghz6 => t!("band.empty_6"),
@@ -920,6 +918,49 @@ impl App {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
+fn location_detail() -> std::borrow::Cow<'static, str> {
+    t!("problem.location_detail")
+}
+
+#[cfg(target_os = "macos")]
+fn location_detail() -> std::borrow::Cow<'static, str> {
+    match scan::permission() {
+        scan::Permission::NotAnApp => t!("problem.location_app"),
+        _ => t!("problem.location_mac"),
+    }
+}
+
+/// Opens the Settings page only; WiSAK never changes the setting itself.
+#[cfg(not(target_os = "macos"))]
+fn location_button(ui: &mut Ui) {
+    if ui.button(t!("problem.open_settings")).clicked() {
+        let _ =
+            std::process::Command::new("explorer.exe").arg("ms-settings:privacy-location").spawn();
+    }
+}
+
+/// macOS lets an app ask once; after that only the user can change it.
+#[cfg(target_os = "macos")]
+fn location_button(ui: &mut Ui) {
+    // Notice the answer soon; nothing else redraws the window here.
+    ui.ctx().request_repaint_after(Duration::from_secs(1));
+    match scan::permission() {
+        scan::Permission::NotAsked => {
+            if ui.button(t!("problem.location_ask")).clicked() {
+                scan::request_location();
+            }
+        }
+        scan::Permission::Denied => {
+            if ui.button(t!("problem.location_settings")).clicked() {
+                let page = "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices";
+                let _ = std::process::Command::new("open").arg(page).spawn();
+            }
+        }
+        scan::Permission::NotAnApp | scan::Permission::Allowed => {}
+    }
+}
+
 /// One "BSSID in hex, tab, name" per line.
 fn write_aliases(aliases: &BTreeMap<[u8; 6], String>) -> String {
     let line = |(id, name): (&[u8; 6], &String)| {
@@ -973,6 +1014,15 @@ impl eframe::App for App {
     /// Also runs while the window is minimized, when `ui` does not.
     fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.receive();
+        // Scan as soon as location is allowed instead of at the next interval.
+        #[cfg(target_os = "macos")]
+        {
+            let allowed = scan::permission() == scan::Permission::Allowed;
+            if allowed && !self.location_allowed {
+                let _ = self.worker.commands.send(Command::ScanNow);
+            }
+            self.location_allowed = allowed;
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -1004,7 +1054,7 @@ mod tests {
 
     fn adapter(id: AdapterId, generation: Generation, radio: Radio) -> AdapterStatus {
         let name = String::new();
-        AdapterStatus { id, name, generation: Some(generation), radio, connected: false }
+        AdapterStatus { id, name, generation: Some(generation), six: None, radio, connected: false }
     }
 
     #[test]

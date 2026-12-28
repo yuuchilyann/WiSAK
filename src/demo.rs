@@ -8,7 +8,14 @@ const USB: AdapterId = 2;
 
 fn status(id: AdapterId, name: &str, generation: Generation, radio: Radio) -> AdapterStatus {
     let connected = radio == Radio::On && id != USB;
-    AdapterStatus { id, name: name.into(), generation: Some(generation), radio, connected }
+    AdapterStatus {
+        id,
+        name: name.into(),
+        generation: Some(generation),
+        six: None,
+        radio,
+        connected,
+    }
 }
 
 pub fn built_in(radio: Radio) -> AdapterStatus {
@@ -85,6 +92,7 @@ pub fn scan(id: AdapterId) -> Vec<Adapter> {
         primary_khz: mhz * 1000,
         privacy: name != "Cafe Free WiFi",
         ies,
+        summary: None,
         connected: id != USB && name == "Home-5G",
     });
     vec![Adapter {

@@ -48,6 +48,7 @@ impl Band {
             Band::Ghz2 if channel == 14 => 2484,
             Band::Ghz2 => 2407 + 5 * c,
             Band::Ghz5 => 5000 + 5 * c,
+            Band::Ghz6 if channel == 2 => 5935,
             Band::Ghz6 => 5950 + 5 * c,
         }
     }
@@ -65,6 +66,25 @@ pub struct Span {
 impl Span {
     pub fn new(center: u32, width: u32) -> Span {
         Span { center, width, second: None }
+    }
+
+    /// The block of `width` MHz that a primary channel belongs to, for systems
+    /// that tell only channel and width. `None` where the standard allows more
+    /// than one: 40 MHz in the 2.4 GHz band and 320 MHz.
+    pub fn block(band: Band, primary: u32, width: u32) -> Option<Span> {
+        let first = match (band, primary) {
+            _ if width == 20 => primary,
+            (Band::Ghz2, _) => return None,
+            (Band::Ghz5, ..5500) => 5180,
+            (Band::Ghz5, ..5745) => 5500,
+            (Band::Ghz5, _) => 5745,
+            (Band::Ghz6, _) => 5955,
+        };
+        if !matches!(width, 20 | 40 | 80 | 160) {
+            return None;
+        }
+        let low = first - 10 + primary.checked_sub(first)? / width * width;
+        Some(Span::new(low + width / 2, width))
     }
 
     pub fn low(self) -> u32 {
@@ -117,6 +137,7 @@ mod tests {
             (Band::Ghz5, 36, 5180),
             (Band::Ghz5, 165, 5825),
             (Band::Ghz6, 1, 5955),
+            (Band::Ghz6, 2, 5935),
             (Band::Ghz6, 93, 6415),
             (Band::Ghz6, 233, 7115),
         ] {
@@ -126,5 +147,21 @@ mod tests {
         }
         assert_eq!(Band::Ghz5.channel(5181), None);
         assert_eq!(Band::of(900), None);
+    }
+
+    #[test]
+    fn blocks_from_channel_and_width() {
+        let block = |band: Band, ch, width| {
+            Span::block(band, band.mhz(ch), width).map(|s| (s.low(), s.high()))
+        };
+        assert_eq!(block(Band::Ghz2, 6, 20), Some((2427, 2447)));
+        assert_eq!(block(Band::Ghz2, 6, 40), None);
+        assert_eq!(block(Band::Ghz5, 40, 40), Some((5170, 5210)));
+        assert_eq!(block(Band::Ghz5, 48, 80), Some((5170, 5250)));
+        assert_eq!(block(Band::Ghz5, 64, 160), Some((5170, 5330)));
+        assert_eq!(block(Band::Ghz5, 116, 80), Some((5570, 5650)));
+        assert_eq!(block(Band::Ghz5, 161, 80), Some((5735, 5815)));
+        assert_eq!(block(Band::Ghz6, 37, 80), Some((6105, 6185)));
+        assert_eq!(block(Band::Ghz6, 37, 320), None);
     }
 }

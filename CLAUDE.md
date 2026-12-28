@@ -1,6 +1,6 @@
 # WiSAK
 
-WiFi channel analyzer in Rust, Windows first, macOS in v0.2. Read
+WiFi channel analyzer in Rust for Windows and macOS. Read
 [docs/PLAN.md](docs/PLAN.md) before changing code and update its progress when a task is done.
 
 Key rules:
@@ -10,6 +10,7 @@ Key rules:
 - The computer may have no adapter, a disabled one, or WiFi off at any time; the window must follow without a restart.
 - No network connections. Only settings, window layout and names the user gives to networks (by BSSID) are
   saved, never scan results.
+- macOS scanning works only from `dist/WiSAK.app` (`scripts/bundle-macos.sh`), after the user allows location; WiSAK never reads the location.
 - Beacon data is untrusted: bounds-check every read in `ie.rs`, never panic on it.
 - Platform code stays in `src/scan/`; `advice.rs`, `channel.rs`, `ie.rs`, `model.rs`, `motion.rs` and `vendor.rs` must build and test on every platform.
 - Every user-visible string in the window goes into all four `locales/*.yml` files.
