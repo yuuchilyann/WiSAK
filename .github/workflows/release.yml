@@ -1,10 +1,12 @@
 name: Release
 
 # Pushing a tag such as v0.1.0 builds the package and creates a draft
-# release; the owner reviews it and publishes it on GitHub.
+# release; the owner reviews it and publishes it on GitHub. Started by hand it
+# only builds the package, to try it out, and creates no release.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -17,8 +19,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build and package
         env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: ./scripts/package.ps1 -Tag $env:TAG
+      - name: Keep the package
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: dist/*
+          retention-days: 7
+      - name: Create a draft release
+        if: github.ref_type == 'tag'
+        env:
           TAG: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          $zip = ./scripts/package.ps1 -Tag $env:TAG
-          gh release create $env:TAG $zip "$zip.sha256" --draft --title "WiSAK $env:TAG" --generate-notes
+          $files = (Get-ChildItem dist -File).FullName
+          gh release create $env:TAG $files --draft --title "WiSAK $env:TAG" --generate-notes
