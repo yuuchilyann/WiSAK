@@ -109,22 +109,29 @@ pub fn set_fonts(ctx: &egui::Context, lang: Lang) {
     ctx.set_fonts(fonts);
 }
 
-#[cfg(all(test, target_os = "macos"))]
+// Other systems may lack the fonts; they are for development only.
+#[cfg(all(test, any(windows, target_os = "macos")))]
 mod tests {
     use super::*;
 
     #[test]
     fn system_fonts_cover_every_language() {
         for (lang, text) in [
-            (Lang::ZhTw, "頻道擁擠關閉網卡"),
-            (Lang::Ja, "チャンネルのおすすめ"),
-            (Lang::Ko, "채널 추천"),
+            (Lang::ZhTw, include_str!("../locales/zh-TW.yml")),
+            (Lang::En, include_str!("../locales/en.yml")),
+            (Lang::Ja, include_str!("../locales/ja.yml")),
+            (Lang::Ko, include_str!("../locales/ko.yml")),
         ] {
             let ctx = egui::Context::default();
             set_fonts(&ctx, lang);
             ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
             let font = egui::FontId::proportional(14.0);
-            assert!(ctx.fonts_mut(|f| f.has_glyphs(&font, text)), "{text}");
+            // Also the names of all languages, which the menu always shows.
+            let names = Lang::ALL.map(Lang::native_name).concat();
+            let text = text.chars().chain(names.chars()).filter(|c| !c.is_control());
+            let missing: String =
+                ctx.fonts_mut(|f| text.filter(|c| !f.has_glyph(&font, *c)).collect());
+            assert!(missing.is_empty(), "{}: no glyph for {missing}", lang.code());
         }
     }
 }
