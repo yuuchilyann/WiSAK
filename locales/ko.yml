@@ -67,7 +67,7 @@ advice.help: "발견된 액세스 포인트의 수, 신호 세기, 겹치는 정
 advice.best: "가장 한산한 채널: %{channel}"
 advice.pick: "%{width} MHz 대역폭 기준. 내 네트워크를 클릭하면 맞춤 추천을 볼 수 있습니다"
 advice.now: "%{name}: 현재 채널 %{channel}"
-advice.switch: "채널 %{channel}(으)로 변경 추천"
+advice.switch: "채널 변경 추천: %{channel}"
 advice.stay: "현재 채널이 적합하므로 바꿀 필요가 없습니다"
 advice.siblings: "같은 기기의 SSID %{n}개 더 있음(하나로 계산)"
 advice.narrow: "2.4 GHz에서는 대역폭 20 MHz 추천"
