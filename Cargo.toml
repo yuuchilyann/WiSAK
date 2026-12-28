@@ -1,0 +1,48 @@
+[package]
+name = "wisak"
+version = "0.1.0"
+edition = "2024"
+description = "WiFi Signal Analysis Kit: see how WiFi networks share channels"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["wifi", "wlan", "channel", "analyzer"]
+categories = ["gui"]
+# `cargo run` starts the window; `cargo run --bin wisak-scan` prints one scan.
+default-run = "wisak"
+
+# The original without its build script; see vendor/parking_lot_core/README-WISAK.md.
+[patch.crates-io]
+parking_lot_core = { path = "vendor/parking_lot_core" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+[dependencies]
+# OpenGL renderer instead of the default wgpu: much lower memory footprint.
+eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence"] }
+egui_extras = "0.37.0"
+rust-i18n = "4.2.4"
+sys-locale = "0.3.2"
+
+[build-dependencies]
+embed-resource = "3.0.12"
+
+# Development only: lets the window open on a Linux desktop with --demo.
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.37.0", default-features = false, features = ["x11"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Foundation",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
