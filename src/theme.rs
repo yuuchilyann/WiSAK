@@ -64,7 +64,14 @@ mod files {
     pub const JA: Font = (r"C:\Windows\Fonts\YuGothM.ttc", 0);
     pub const KO: Font = (r"C:\Windows\Fonts\malgun.ttf", 0);
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod files {
+    use super::Font;
+    pub const TC: Font = ("/System/Library/Fonts/STHeiti Light.ttc", 0);
+    pub const JA: Font = ("/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc", 0);
+    pub const KO: Font = ("/System/Library/Fonts/AppleSDGothicNeo.ttc", 0);
+}
+#[cfg(not(any(windows, target_os = "macos")))]
 mod files {
     use super::Font;
     const NOTO: &str = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
@@ -100,4 +107,24 @@ pub fn set_fonts(ctx: &egui::Context, lang: Lang) {
         fonts.families.entry(FontFamily::Monospace).or_default().push(name);
     }
     ctx.set_fonts(fonts);
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_fonts_cover_every_language() {
+        for (lang, text) in [
+            (Lang::ZhTw, "頻道擁擠關閉網卡"),
+            (Lang::Ja, "チャンネルのおすすめ"),
+            (Lang::Ko, "채널 추천"),
+        ] {
+            let ctx = egui::Context::default();
+            set_fonts(&ctx, lang);
+            ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+            let font = egui::FontId::proportional(14.0);
+            assert!(ctx.fonts_mut(|f| f.has_glyphs(&font, text)), "{text}");
+        }
+    }
 }
