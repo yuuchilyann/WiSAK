@@ -737,11 +737,12 @@ impl App {
         Clear.render(place, buf);
         let mut inner = card(buf, place, &t!("tui.menu"), Line::default());
         self.hits.push((place, Do::Nothing));
-        for (i, e) in entries.iter().enumerate() {
+        // What does not fit goes on further pages; the last line turns them.
+        let fit = usize::from(inner.height / rows).max(1);
+        let page = if entries.len() > fit { (fit - 1).max(1) } else { fit };
+        let first = line / page * page;
+        for (i, e) in entries.iter().enumerate().skip(first).take(page) {
             let at = top(&mut inner, rows);
-            if at.height == 0 {
-                break;
-            }
             if i == line {
                 buf.set_style(at, Style::new().bg(SELECTED));
             }
@@ -755,6 +756,14 @@ impl App {
             let x = at.right().saturating_sub(width(&value) as u16 + 1);
             buf.set_string(x, at.y, value, Style::new().fg(MUTED));
             self.hits.push((at, e.action.clone()));
+        }
+        if entries.len() > page {
+            let at = top(&mut inner, rows);
+            let pages = entries.len().div_ceil(page);
+            let text = t!("tui.more", page = first / page + 1, pages = pages);
+            put(buf, at, Line::from(vec![" ↓  ".fg(BLUE).bold(), text.into()]));
+            let next = first + page;
+            self.hits.push((at, Do::MenuLine(if next < entries.len() { next } else { 0 })));
         }
         top(&mut inner, 1);
         for text in entries[line].help.lines().flat_map(|l| wrap(l, help)) {
@@ -948,6 +957,25 @@ mod tests {
         app.session.sources.iter_mut().flat_map(|s| &mut s.networks).find(studio).unwrap().rssi =
             -10;
         assert!(shown(&mut app));
+    }
+
+    #[test]
+    fn touch_reaches_the_whole_menu_on_the_smallest_screen() {
+        for kind in ["two", "mixed"] {
+            let mut app = demo(kind);
+            app.session.set_motion(true);
+            app.run(Do::Menu);
+            let actions: Vec<Do> = app.entries().into_iter().map(|e| e.action).collect();
+            let mut found = Vec::new();
+            for _ in 0..actions.len() {
+                draw(&mut app, 56, 16);
+                found.extend(app.hits.iter().map(|(_, a)| a.clone()));
+                let more = app.hits.iter().find(|(_, a)| matches!(a, Do::MenuLine(_))).cloned();
+                let Some((_, more)) = more else { break };
+                click(&mut app, &more);
+            }
+            assert!(actions.iter().all(|a| found.contains(a)), "{kind}");
+        }
     }
 
     #[test]
