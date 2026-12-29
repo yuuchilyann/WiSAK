@@ -30,9 +30,42 @@ should move to, and why.
 - **Movement experiment**, off by default: guesses from wavering signals that
   something moves nearby. A toy, not a security feature: no change does not mean
   nobody is there.
+- **Terminal version** (`wisak-tui`) with the same graph, advice and list, for
+  screens from 800×480 up; see [below](#terminal-version).
 - UI languages: 繁體中文, English, 日本語, 한국어.
 
 ![Hidden networks with the network they probably belong to](docs/images/hidden.png)
+
+## Terminal version
+
+![The terminal version on a large screen](docs/images/terminal.png)
+
+`wisak-tui` shows the same information in a terminal, without a window system.
+A large terminal shows everything at once; a small one, such as a 7 inch
+800×480 screen, shows one part at a time with buttons big enough to touch.
+
+![One part at a time on an 800×480 screen](docs/images/terminal-small.png)
+
+It is not part of the downloads yet. Build and start it with:
+
+```sh
+cargo tui --demo          # made-up networks
+cargo tui                 # scan
+cargo tui --help
+```
+
+Press `?` for the menu, `q` to quit. The mouse and, where the terminal passes
+them on, touches work too. It adapts to terminals with 256 or 16 colors.
+
+- **Linux, Raspberry Pi OS**: scanning is not written yet, so only `--demo`
+  shows networks. Chinese, Japanese and Korean need fonts such as
+  `fonts-noto-cjk`. The text console without a desktop cannot show them, so
+  WiSAK uses English there and shows other characters as `?`.
+- **Windows**: scans like the window does. Windows Terminal is recommended.
+- **macOS**: only `--demo` for now; macOS gives scan results only to an app that
+  may use location.
+- Settings and names you give to networks are not saved here, and it does not
+  read those of the window.
 
 ## Limits
 
@@ -88,7 +121,7 @@ cargo run --release                      # open the window
 cargo run -- --demo                      # made-up networks, no WiFi needed
 cargo run -- --demo=off                  # also: disabled, none, switch, two, mixed
 cargo run --bin wisak-scan -- --mask     # print one scan, names hidden
-cargo test
+cargo test --all-features
 .\scripts\package.ps1                    # dist\wisak-<version>-windows-x64.zip
 ```
 
@@ -100,7 +133,7 @@ scripts/bundle-macos.sh && open dist/WiSAK.app
 scripts/package-macos.sh                 # dist/wisak-<version>-macos-universal.zip
 ```
 
-Text for the window is in [`locales/`](locales), one file per language. To add
+Text for the window and the terminal is in [`locales/`](locales), one file per language. To add
 one, copy `en.yml`, translate the values, and add the language to `Lang` in
 [`src/i18n.rs`](src/i18n.rs) and, if needed, its font in
 [`src/theme.rs`](src/theme.rs).

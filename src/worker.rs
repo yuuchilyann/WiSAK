@@ -1,16 +1,15 @@
-//! Background thread that watches the WiFi hardware and scans, so the window
+//! Background thread that watches the WiFi hardware and scans, so the interface
 //! never waits for the driver.
 
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
-use eframe::egui;
-use wisak::motion::Source;
-use wisak::scan::{
+use crate::demo;
+use crate::motion::Source;
+use crate::scan::{
     self, Adapter, AdapterId, AdapterStatus, EnableError, Presence, Radio, ScanError,
 };
-
-use crate::demo;
 
 /// Scanning can add latency to the current connection, so not too often.
 const INTERVAL: Duration = Duration::from_secs(15);
@@ -53,16 +52,19 @@ pub enum Update {
     Action(Result<(), ActionError>),
 }
 
+/// Called after every update, from another thread.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
 pub struct Worker {
     pub commands: Sender<Command>,
     pub updates: Receiver<Update>,
 }
 
 impl Worker {
-    pub fn start(ctx: egui::Context, demo: Option<String>) -> Worker {
+    pub fn start(wake: Wake, demo: Option<String>) -> Worker {
         let (commands, inbox) = channel();
         let (outbox, updates) = channel();
-        let out = Outbox { ctx, sender: outbox };
+        let out = Outbox { wake, sender: outbox };
         std::thread::spawn(move || {
             run(Backend { demo: demo.map(|k| demo::presence(&k)) }, &inbox, &out)
         });
@@ -72,15 +74,15 @@ impl Worker {
 
 #[derive(Clone)]
 struct Outbox {
-    ctx: egui::Context,
+    wake: Wake,
     sender: Sender<Update>,
 }
 
 impl Outbox {
-    /// False when the window is gone.
+    /// False when the interface is gone.
     fn send(&self, u: Update) -> bool {
         let sent = self.sender.send(u).is_ok();
-        self.ctx.request_repaint();
+        (self.wake)();
         sent
     }
 }
@@ -197,7 +199,7 @@ impl Schedule {
     }
 }
 
-/// Runs until the window is gone.
+/// Runs until the interface is gone.
 fn run(mut backend: Backend, inbox: &Receiver<Command>, out: &Outbox) {
     let mut schedule = Schedule::default();
     let mut selected: Option<AdapterId> = None;

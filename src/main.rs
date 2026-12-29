@@ -9,10 +9,7 @@ rust_i18n::i18n!("locales", fallback = "en");
 
 mod app;
 mod chart;
-mod demo;
-mod i18n;
 mod theme;
-mod worker;
 
 fn main() -> eframe::Result {
     // Made-up networks, for screenshots and for machines without WiFi.

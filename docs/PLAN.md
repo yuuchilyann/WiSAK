@@ -1,6 +1,6 @@
 # WiSAK 計畫書
 
-最後更新：2026-12-28
+最後更新：2026-12-29
 
 ## 1. 目標
 
@@ -25,6 +25,8 @@
   Windows 只列出網卡的 WiFi 世代，不列頻段，所以 WiFi 6 以上只能標示「6 GHz 視型號而定」。
 - 2026-12-28：macOS 可用 MacBook Air 實測。付費的 Apple 開發者計畫再評估，規劃不以它為前提。
 - 2026-12-28：macOS 版提前和 Windows 版一起放進 v0.1（取代「macOS 放 v0.2」）。不處理付費簽章，由使用者自行下載並手動放行，步驟寫在 README。
+- 2026-12-29：發展終端機版（`wisak-tui`），與視窗版並存。目標螢幕是樹莓派 Pi 4 的 1080p 外接螢幕與 7 吋觸控螢幕（以 800×480 為下限）。
+  不列入預設建置，建置視窗版不會多下載套件，也避免新的 build script 在開發機被 Kaspersky 攔截。
 
 ## 4. 里程碑
 
@@ -40,6 +42,8 @@
 | M3.2 | 附帶的小實驗：由訊號強弱起伏猜測「好像有人在動」。預設關閉，不做 CSI、額外硬體、通知或保全用途 | 🚧 程式完成，使用者實機確認對動作有反應（2026-12-28）；靜置時的誤報率待確認 |
 | M4 | 圖示、打包（Windows、macOS）、CI、公開儲存庫，發佈 v0.1.0 | 🚧 圖示、說明、授權清單、打包腳本與 CI 設定已備妥；CI 三個工作在私人儲存庫通過（2026-12-28）；尚未公開 |
 | M5 | macOS 掃描與定位授權，納入 v0.1.0 | ✅ 掃描、WiFi 開關、訊號讀取、定位授權與 App 打包腳本完成，使用者在 MacBook Air 實測沒有問題，動靜偵測也可使用（2026-12-28），重開 App 不需要重新允許定位 |
+| M5.1 | 終端機版：頻道圖、建議、清單、選單，依螢幕大小調整排版，鍵盤與觸控都能操作 | 🚧 程式完成，以模擬資料在 1920×1080、800×480、720×1280 確認畫面；待使用者在 Windows 與樹莓派上確認。尚未放進打包檔 |
+| M5.2 | Linux 掃描（Ubuntu、Raspberry Pi OS） | 尚未開始；完成前終端機版在 Linux 只能用 `--demo` |
 | M6 | 訊號時間圖、換頻道前後比較、匯出 | |
 | M7 | 走動測試，之後再評估熱圖 | |
 
@@ -52,12 +56,21 @@
 - `src/motion.rs`：動靜偵測的判斷，與平台無關。
 - `src/vendor.rs`、`data/vendors.txt`：由位址查廠牌（離線），來源與更新方式見 `data/README.md`。自行產生的位址不查。
 - `src/advice.rs`：合併同一台基地台的 SSID、計算重疊數與擁擠分數、頻道建議。
-- `src/main.rs`、`app.rs`、`chart.rs`：視窗、清單與頻譜圖。`worker.rs` 在背景每 15 秒掃描一次。
+- `src/session.rs`：視窗版與終端機版共用的狀態與操作（網卡、頻段、選取、排序、說明文字）。`worker.rs` 在背景每 15 秒掃描一次。
+- `src/main.rs`、`app.rs`、`chart.rs`：視窗版（功能旗標 `gui`，預設開啟）。
+- `src/bin/wisak-tui/`：終端機版（功能旗標 `tui`）。`view.rs` 排版、`chart.rs` 頻道圖、`app.rs` 按鍵與觸控、`look.rs` 色彩與字元。
 - `src/demo.rs`：`--demo` 的模擬資料。
 - `src/bin/wisak-scan.rs`：命令列掃描一次並列印。
 
 Windows 只提供主頻道的中心頻率，頻寬由廣播資料解析。解析結果若和主頻道矛盾，
 以 20 MHz 顯示並標 `!`。
+
+### 終端機版
+
+- 依字元數選擇排版：寬 118、高 34 以上同時顯示頻道圖、建議與清單；高 46 以上的直式畫面上下排列；其餘一次顯示一項，按鈕高三列方便觸控。最小 56×16。
+- 一律以全彩與完整字元繪製，最後由 `look.rs` 依終端機能力換成 256 色或 16 色。
+- Linux 純文字主控台的字型最多 512 個字元，無法顯示中日韓文字，因此固定使用英文與簡單字元，其他字顯示為 `?`。可用字元已對照 Debian 的主控台字型確認。
+- macOS 要由取得定位權限的 App 才能掃描，終端機版目前只能用 `--demo`。
 
 ### macOS
 
@@ -92,5 +105,5 @@ Windows 只提供主頻道的中心頻率，頻寬由廣播資料解析。解析
 - `.github/workflows/ci.yml`：x64 建置與 Clippy 在 `windows-latest`；測試在 `windows-11-arm`，因為 Windows Server 通常沒有 `wlanapi.dll`，程式無法啟動。macOS 執行測試與 Clippy，並解開打包檔、檢查簽章、開啟 App。
 - `.github/workflows/release.yml`：推送 `v*` 標籤後建置並建立**草稿**發佈，由使用者檢查後自行發佈；從 Actions 頁面手動執行則只打包、不建立發佈。Windows 與 macOS 分開建置，都成功才建立草稿。
 - `scripts/package.ps1`：產生 `dist\wisak-<版本>-windows-x64.zip` 與 SHA-256。`scripts/package-macos.sh`：產生 `dist/wisak-<版本>-macos-universal.zip`，Intel 與 Apple 晶片通用。
-- `THIRD-PARTY-LICENSES.txt`：隨執行檔附上的第三方授權，相依套件變動後以 `python scripts/licenses.py` 重新產生，CI 會檢查是否過期。
+- `THIRD-PARTY-LICENSES.txt`：隨執行檔附上的第三方授權，相依套件變動後以 `python scripts/licenses.py` 重新產生，CI 會檢查是否過期。終端機版尚未打包，放進打包檔時要把它的套件一併列入。
 - `docs/images/` 只放 `--demo` 的截圖。
