@@ -14,7 +14,8 @@ use wisak::model::Network;
 use wisak::scan;
 use wisak::scan::{Radio, ScanError};
 use wisak::session::{
-    self, Action, BANDS, Mood, Session, SortKey, channels, describe, read_aliases, write_aliases,
+    self, Action, BANDS, Mood, Session, SortKey, channels, confirm_detail, describe, read_aliases,
+    write_aliases,
 };
 use wisak::vendor;
 use wisak::worker::Command;
@@ -60,7 +61,7 @@ impl App {
         let modal = egui::Modal::new(egui::Id::unique("confirm_off")).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.label(RichText::new(t!("radio.confirm_title")).size(17.0).strong());
-            ui.label(t!("radio.confirm_detail"));
+            ui.label(confirm_detail());
             ui.horizontal(|ui| {
                 if ui.button(t!("radio.turn_off")).clicked() {
                     answer = Some(true);

@@ -4355,6 +4355,7 @@ dependencies = [
  "eframe",
  "egui_extras",
  "embed-resource",
+ "libc",
  "objc2 0.6.5",
  "objc2-core-location 0.3.2",
  "objc2-core-wlan",

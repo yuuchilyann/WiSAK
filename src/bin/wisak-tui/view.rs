@@ -12,7 +12,7 @@ use rust_i18n::t;
 use wisak::advice::{self, Advice, Rating};
 use wisak::model::Network;
 use wisak::scan::{Radio, ScanError};
-use wisak::session::{Action, BANDS, Mood, SortKey, channels, crowding};
+use wisak::session::{Action, BANDS, Mood, SortKey, channels, confirm_detail, crowding};
 
 use crate::app::{App, Do, View};
 use crate::chart::{Chart, Item};
@@ -778,7 +778,7 @@ impl App {
     fn confirm(&mut self, area: Rect, buf: &mut Buffer) {
         self.hits.push((area, Do::Close));
         let columns = area.width.min(56);
-        let lines = wrap(&t!("radio.confirm_detail"), usize::from(columns) - 4);
+        let lines = wrap(&confirm_detail(), usize::from(columns) - 4);
         let height = lines.len() as u16 + 8;
         let place = Rect {
             x: area.x + (area.width - columns) / 2,

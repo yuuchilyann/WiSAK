@@ -6,6 +6,8 @@ use crate::ie::Generation;
 
 #[cfg(windows)]
 mod device;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
@@ -16,6 +18,8 @@ pub use self::{
     windows::{presence, scan, set_radio, signal},
 };
 
+#[cfg(target_os = "linux")]
+pub use self::linux::{presence, scan, set_radio, signal};
 #[cfg(target_os = "macos")]
 pub use self::macos::{
     Permission, permission, presence, request_location, scan, set_radio, signal,
@@ -69,6 +73,9 @@ pub enum Radio {
     HardwareOff,
 }
 
+/// Turning one adapter off turns off all of them.
+pub const SHARED_RADIO: bool = cfg!(target_os = "linux");
+
 /// An adapter that is present and enabled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdapterStatus {
@@ -121,7 +128,8 @@ pub enum EnableError {
 pub enum ScanError {
     /// Windows refuses scan results without location consent.
     LocationDenied,
-    /// The WLAN AutoConfig service is not running.
+    /// The service that runs WiFi does not answer: WLAN AutoConfig on Windows,
+    /// NetworkManager on Linux.
     ServiceStopped,
     /// WiFi is switched off.
     RadioOff,
@@ -140,6 +148,9 @@ impl fmt::Display for ScanError {
                 "access denied: turn on Location services and \"Let desktop apps access your \
                  location\" in Settings > Privacy & security > Location (ms-settings:privacy-location)"
             ),
+            ScanError::ServiceStopped if cfg!(target_os = "linux") => {
+                write!(f, "no scan results, and NetworkManager (nmcli) did not start a scan")
+            }
             ScanError::ServiceStopped => write!(f, "the WLAN AutoConfig service is not running"),
             ScanError::RadioOff => write!(f, "WiFi is turned off"),
             ScanError::Unsupported => write!(f, "scanning is not supported on this platform yet"),
@@ -150,22 +161,22 @@ impl fmt::Display for ScanError {
 
 impl std::error::Error for ScanError {}
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn scan(_request: bool, _only: Option<AdapterId>) -> Result<Vec<Adapter>, ScanError> {
     Err(ScanError::Unsupported)
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn presence() -> Result<Presence, ScanError> {
     Err(ScanError::Unsupported)
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn signal(_id: AdapterId) -> Option<i32> {
     None
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn set_radio(_id: AdapterId, _on: bool) -> Result<(), ScanError> {
     Err(ScanError::Unsupported)
 }
