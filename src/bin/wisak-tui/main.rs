@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event};
 use ratatui::crossterm::execute;
+use rust_i18n::t;
 use wisak::i18n::Lang;
 use wisak::session::Session;
 
@@ -18,14 +19,6 @@ mod chart;
 mod look;
 mod view;
 
-const USAGE: &str = "\
-Usage: wisak-tui [options]
-  --lang=CODE    zh-TW, en, ja or ko; otherwise WISAK_LANG or the system language
-  --hide-names   start with SSIDs and BSSIDs hidden
-  --plain        16 colors and simple characters, for old terminals
-  --demo[=KIND]  made-up networks; KIND: off, disabled, none, switch, two, mixed
-Press ? inside for the menu, q to quit.";
-
 enum Message {
     Input(Event),
     /// The worker has something new.
@@ -33,21 +26,17 @@ enum Message {
 }
 
 fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
     let (mut demo, mut lang, mut plain, mut hide) = (None, None, false, false);
-    for arg in std::env::args().skip(1) {
-        match arg.split_once('=').unwrap_or((&arg, "")) {
+    let (mut help, mut wrong) = (false, false);
+    for arg in &args {
+        match arg.split_once('=').unwrap_or((arg, "")) {
             ("--demo", kind) => demo = Some(kind.to_string()),
             ("--lang", code) if Lang::from_code(code).is_some() => lang = Lang::from_code(code),
             ("--plain", "") => plain = true,
             ("--hide-names", "") => hide = true,
-            ("--help" | "-h", "") => {
-                println!("{USAGE}");
-                return ExitCode::SUCCESS;
-            }
-            _ => {
-                eprintln!("{USAGE}");
-                return ExitCode::from(2);
-            }
+            ("--help" | "-h", "") => help = true,
+            _ => wrong = true,
         }
     }
     let look = look::Look::detect(plain);
@@ -56,6 +45,15 @@ fn main() -> ExitCode {
         _ if look.console => Lang::En,
         from_env => lang.or(from_env).unwrap_or_else(Lang::detect),
     };
+    lang.activate();
+    if wrong {
+        eprintln!("{}", t!("tui.usage"));
+        return ExitCode::from(2);
+    }
+    if help {
+        println!("{}", t!("tui.usage"));
+        return ExitCode::SUCCESS;
+    }
     match run(look, lang, hide, demo) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
