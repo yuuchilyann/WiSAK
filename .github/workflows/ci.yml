@@ -36,8 +36,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked --all-features
 
-  # The terminal version alone, as on a Raspberry Pi. There is no scanning on
-  # Linux yet, so this is about building it and drawing the screen.
+  # The terminal version alone, as on a Raspberry Pi. The runner
+  # has no WiFi, so this checks reading made-up answers and drawing the screen.
   linux-terminal:
     runs-on: ubuntu-latest
     env:

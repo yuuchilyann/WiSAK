@@ -4,7 +4,7 @@ WiFi Signal Analysis Kit for Windows and macOS, written in Rust: see which chann
 nearby WiFi networks use, how they overlap, and which channel your router
 should move to, and why.
 
-> Status: early release for Windows and macOS.
+> Status: early release for Windows and macOS. Linux can be built from source.
 
 ![Channel graph, channel advice and network list](docs/images/channels.png)
 
@@ -57,10 +57,10 @@ cargo tui --help
 Press `?` for the menu, `q` to quit. The mouse and, where the terminal passes
 them on, touches work too. It adapts to terminals with 256 or 16 colors.
 
-- **Linux, Raspberry Pi OS**: scanning is not written yet, so only `--demo`
-  shows networks. Chinese, Japanese and Korean need fonts such as
-  `fonts-noto-cjk`. The text console without a desktop cannot show them, so
-  WiSAK uses English there and shows other characters as `?`.
+- **Linux, Raspberry Pi OS**: see [Linux](#linux) for what scanning needs.
+  Chinese, Japanese and Korean need fonts such as `fonts-noto-cjk`. The text
+  console without a desktop cannot show them, so WiSAK uses English there and
+  shows other characters as `?`.
 - **Windows**: scans like the window does. Windows Terminal is recommended.
 - **macOS**: only `--demo` for now; macOS gives scan results only to an app that
   may use location.
@@ -113,6 +113,20 @@ delete the folder to remove it.
 
 Requires macOS 11 or later, on Intel or Apple silicon. Tested on a MacBook Air
 only. To remove it, delete the app.
+
+### Linux
+
+There is no download yet; build it as described below. Scanning is new: tried
+with simulated WiFi adapters on Ubuntu 24.04, not yet on real ones or on a
+Raspberry Pi.
+
+- Needs NetworkManager with its `nmcli` command, which Ubuntu Desktop and
+  current Raspberry Pi OS include. WiSAK runs without root.
+- Starting a scan and switching WiFi follow NetworkManager's permissions. Over
+  SSH it usually refuses both, and the list then only holds what the system
+  already knew.
+- NetworkManager has one WiFi switch for all adapters, so turning WiFi off
+  affects every one of them.
 
 ## Build
 

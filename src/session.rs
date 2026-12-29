@@ -12,10 +12,9 @@ use crate::advice::{self, Advice, Crowding, Rating};
 use crate::channel::Band;
 use crate::model::{self, Network};
 use crate::motion::{self, Detector};
-#[cfg(target_os = "macos")]
-use crate::scan;
 use crate::scan::{
-    Adapter, AdapterId, AdapterStatus, DisabledAdapter, EnableError, Presence, Radio, ScanError,
+    self, Adapter, AdapterId, AdapterStatus, DisabledAdapter, EnableError, Presence, Radio,
+    ScanError,
 };
 use crate::worker::{ActionError, Command, Update, Wake, Worker};
 
@@ -293,7 +292,8 @@ impl Session {
     /// Turning WiFi off drops its connection, so ask first if there is one.
     pub fn turn_off(&mut self) {
         let status = &self.sources[self.current].status;
-        if status.connected {
+        let others = scan::SHARED_RADIO && self.sources.iter().any(|s| s.status.connected);
+        if status.connected || others {
             self.confirm_off = Some(status.id);
         } else {
             self.act(Command::Radio(status.id, false));
@@ -403,9 +403,7 @@ impl Session {
             // The state is about to follow; the scan just noticed it first.
             (Some(ScanError::RadioOff), _) => (t!("problem.radio"), "".into()),
             (Some(ScanError::LocationDenied), _) => (t!("problem.location"), location_detail()),
-            (Some(ScanError::ServiceStopped), _) => {
-                (t!("problem.service"), t!("problem.service_detail"))
-            }
+            (Some(ScanError::ServiceStopped), _) => (t!("problem.service"), service_detail()),
             (Some(ScanError::Unsupported), _) => (t!("problem.platform"), "".into()),
             (Some(ScanError::Os(code)), _) => (t!("problem.other", code = code), "".into()),
             (None, None) if !self.detected => (t!("problem.detecting"), "".into()),
@@ -587,6 +585,14 @@ pub fn crowding(r: &Rating) -> (Mood, Cow<'static, str>) {
         Crowding::Low => (Mood::Good, t!("crowding.low")),
         Crowding::Medium => (Mood::Warn, t!("crowding.medium")),
         Crowding::High => (Mood::Bad, t!("crowding.high")),
+    }
+}
+
+fn service_detail() -> Cow<'static, str> {
+    if cfg!(target_os = "linux") {
+        t!("problem.service_linux")
+    } else {
+        t!("problem.service_detail")
     }
 }
 
