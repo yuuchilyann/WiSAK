@@ -403,7 +403,7 @@ impl Session {
             // The state is about to follow; the scan just noticed it first.
             (Some(ScanError::RadioOff), _) => (t!("problem.radio"), "".into()),
             (Some(ScanError::LocationDenied), _) => (t!("problem.location"), location_detail()),
-            (Some(ScanError::ServiceStopped), _) => (t!("problem.service"), service_detail()),
+            (Some(ScanError::ServiceStopped), _) => (service_title(), service_detail()),
             (Some(ScanError::Unsupported), _) => (t!("problem.platform"), "".into()),
             (Some(ScanError::Os(code)), _) => (t!("problem.other", code = code), "".into()),
             (None, None) if !self.detected => (t!("problem.detecting"), "".into()),
@@ -585,6 +585,19 @@ pub fn crowding(r: &Rating) -> (Mood, Cow<'static, str>) {
         Crowding::Low => (Mood::Good, t!("crowding.low")),
         Crowding::Medium => (Mood::Warn, t!("crowding.medium")),
         Crowding::High => (Mood::Bad, t!("crowding.high")),
+    }
+}
+
+/// What the question before turning WiFi off warns about.
+pub fn confirm_detail() -> Cow<'static, str> {
+    if scan::SHARED_RADIO { t!("radio.confirm_all") } else { t!("radio.confirm_detail") }
+}
+
+fn service_title() -> Cow<'static, str> {
+    if cfg!(target_os = "linux") {
+        t!("problem.service_linux_title")
+    } else {
+        t!("problem.service")
     }
 }
 
