@@ -1,8 +1,8 @@
 //! Made-up scan results for `--demo`. The BSSIDs are locally administered
 //! (02:…), so they belong to no real device.
 
-use wisak::ie::Generation;
-use wisak::scan::{Adapter, AdapterId, AdapterStatus, Bss, DisabledAdapter, Presence, Radio};
+use crate::ie::Generation;
+use crate::scan::{Adapter, AdapterId, AdapterStatus, Bss, DisabledAdapter, Presence, Radio};
 
 const USB: AdapterId = 2;
 

@@ -1,123 +1,30 @@
 //! Window state and layout.
 
-use std::cmp::Ordering;
-use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+#[cfg(target_os = "macos")]
+use std::time::Duration;
 
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
 use rust_i18n::t;
-use wisak::advice::{self, Advice, Crowding, Rating};
-use wisak::channel::Band;
-use wisak::model::{self, Network};
-use wisak::motion::{self, Detector};
+use wisak::advice::{self, Advice, Rating};
+use wisak::i18n::Lang;
+use wisak::model::Network;
 #[cfg(target_os = "macos")]
 use wisak::scan;
-use wisak::scan::{
-    Adapter, AdapterId, AdapterStatus, DisabledAdapter, EnableError, Presence, Radio, ScanError,
+use wisak::scan::{Radio, ScanError};
+use wisak::session::{
+    self, Action, BANDS, Mood, Session, SortKey, channels, describe, read_aliases, write_aliases,
 };
 use wisak::vendor;
+use wisak::worker::Command;
 
 use crate::chart::{self, Item};
-use crate::i18n::Lang;
 use crate::theme::{self, AMBER, CARD, CARD_BORDER, GREEN, MUTED, RED, SERIES};
-use crate::worker::{ActionError, Command, Update, Worker};
-
-/// Show movement at least this long, so that a short one is not missed.
-const MOVING_SHOWN: Duration = Duration::from_secs(4);
-
-const BANDS: [Band; 3] = [Band::Ghz2, Band::Ghz5, Band::Ghz6];
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SortKey {
-    Name,
-    Channel,
-    Width,
-    Signal,
-    Overlap,
-    Busy,
-    Generation,
-    Security,
-}
-
-/// One adapter's networks, carried over between scans.
-struct Source {
-    status: AdapterStatus,
-    error: Option<ScanError>,
-    networks: Vec<Network>,
-    /// Networks in the order first seen; the position in a band picks the color.
-    seen: Vec<(Band, [u8; 6])>,
-}
-
-/// The adapter to use: the user's choice while it is plugged in, otherwise the
-/// one in use, otherwise the newest one that is on.
-fn pick(
-    adapters: &[AdapterStatus],
-    preferred: Option<AdapterId>,
-    current: Option<AdapterId>,
-) -> Option<AdapterId> {
-    let present = |id: &AdapterId| adapters.iter().any(|a| a.id == *id);
-    let best = || adapters.iter().rev().max_by_key(|a| (a.radio == Radio::On, a.generation));
-    preferred.filter(present).or(current.filter(present)).or_else(|| best().map(|a| a.id))
-}
-
-/// Generation, 6 GHz and state of an adapter, for the menu.
-fn describe(a: &AdapterStatus) -> String {
-    let mut parts = Vec::new();
-    if let Some(g) = a.generation {
-        parts.push(g.label().into());
-    }
-    if a.cannot_see_6ghz() {
-        parts.push(t!("adapter.no_6"));
-    } else if a.six == Some(true) {
-        parts.push(t!("adapter.yes_6"));
-    } else if a.generation.is_some() {
-        parts.push(t!("adapter.maybe_6"));
-    }
-    if a.radio != Radio::On {
-        parts.push(t!("adapter.off"));
-    }
-    parts.join(" · ")
-}
-
-/// A switch the user pressed in WiSAK.
-#[derive(PartialEq)]
-enum Action {
-    None,
-    Busy,
-    Failed(ActionError),
-}
 
 pub struct App {
-    worker: Worker,
+    session: Session,
     lang: Lang,
-    sources: Vec<Source>,
-    current: usize,
-    /// Adapter the user picked, kept while it is unplugged.
-    preferred: Option<AdapterId>,
-    disabled: Vec<DisabledAdapter>,
-    /// The hardware state has been read at least once.
-    detected: bool,
-    action: Action,
-    /// Adapter to turn off once the user confirms losing its connection.
-    confirm_off: Option<AdapterId>,
-    /// Failure that concerns no single adapter.
-    error: Option<ScanError>,
-    band: Band,
-    /// Open on the band with networks, until the user picks one.
-    band_chosen: bool,
-    selected: Option<[u8; 6]>,
-    /// Names the user gave to access points, by BSSID.
-    aliases: BTreeMap<[u8; 6], String>,
-    filter: String,
-    sort: (SortKey, bool),
-    hide_names: bool,
-    paused: bool,
-    /// The movement experiment, while it is switched on.
-    motion: Option<Detector>,
-    last_motion: Option<Instant>,
-    scanning: bool,
-    last_scan: Option<Instant>,
     #[cfg(target_os = "macos")]
     location_allowed: bool,
 }
@@ -132,191 +39,23 @@ impl App {
         lang.activate();
         theme::apply(&cc.egui_ctx);
         theme::set_fonts(&cc.egui_ctx, lang);
+        let ctx = cc.egui_ctx.clone();
+        let mut session = Session::new(Arc::new(move || ctx.request_repaint()), demo);
+        let stored = |key| cc.storage.and_then(|s| s.get_string(key));
+        session.preferred = stored("adapter").and_then(|id| u128::from_str_radix(&id, 16).ok());
+        session.aliases = stored("aliases").map(|s| read_aliases(&s)).unwrap_or_default();
         App {
-            worker: Worker::start(cc.egui_ctx.clone(), demo),
+            session,
             lang,
-            sources: Vec::new(),
-            current: 0,
-            preferred: cc
-                .storage
-                .and_then(|s| s.get_string("adapter"))
-                .and_then(|id| u128::from_str_radix(&id, 16).ok()),
-            disabled: Vec::new(),
-            detected: false,
-            action: Action::None,
-            confirm_off: None,
-            error: None,
-            band: Band::Ghz2,
-            band_chosen: false,
-            selected: None,
-            aliases: cc
-                .storage
-                .and_then(|s| s.get_string("aliases"))
-                .map(|s| read_aliases(&s))
-                .unwrap_or_default(),
-            filter: String::new(),
-            sort: (SortKey::Signal, false),
-            hide_names: false,
-            paused: false,
-            motion: None,
-            last_motion: None,
-            scanning: false,
-            last_scan: None,
             #[cfg(target_os = "macos")]
             location_allowed: false,
         }
     }
 
-    fn receive(&mut self) {
-        while let Ok(update) = self.worker.updates.try_recv() {
-            match update {
-                Update::Presence(result) => {
-                    self.detected = true;
-                    self.scanning = false;
-                    match result {
-                        Ok(p) => {
-                            self.error = None;
-                            self.hardware(p);
-                        }
-                        Err(e) => {
-                            self.sources.clear();
-                            self.disabled.clear();
-                            self.error = Some(e);
-                        }
-                    }
-                }
-                Update::ScanStarted => self.scanning = true,
-                Update::ScanDone(result) => {
-                    // A scan with the adapter used before the last switch.
-                    let current = self.sources.get(self.current).map(|s| s.status.id);
-                    if let Ok(list) = &result
-                        && !list.iter().any(|a| Some(a.id) == current)
-                    {
-                        continue;
-                    }
-                    self.scanning = false;
-                    self.last_scan = Some(Instant::now());
-                    match result {
-                        Ok(adapters) => {
-                            self.error = None;
-                            self.adopt(adapters);
-                        }
-                        Err(e) => self.error = Some(e),
-                    }
-                }
-                Update::Readings(source, list) => {
-                    if let Some(d) = &mut self.motion {
-                        d.feed(source, &list);
-                        if d.state() == motion::State::Moving {
-                            self.last_motion = Some(Instant::now());
-                        }
-                    }
-                }
-                Update::Action(Ok(())) => self.action = Action::None,
-                Update::Action(Err(e)) => self.action = Action::Failed(e),
-            }
-        }
-    }
-
-    /// Follow adapters that appeared, vanished or were switched on or off.
-    fn hardware(&mut self, p: Presence) {
-        let current = self.sources.get(self.current).map(|s| s.status.id);
-        let mut old = std::mem::take(&mut self.sources);
-        for status in p.adapters {
-            let known = old.iter().position(|s| s.status.id == status.id);
-            let mut s = known.map(|i| old.remove(i)).unwrap_or(Source {
-                status: status.clone(),
-                error: None,
-                networks: Vec::new(),
-                seen: Vec::new(),
-            });
-            if status.radio != s.status.radio {
-                // Old results would look current, so start over.
-                s.networks.clear();
-                s.error = None;
-                self.last_scan = None;
-                self.relearn();
-            }
-            s.status = status;
-            self.sources.push(s);
-        }
-        self.disabled = p.disabled;
-        let statuses: Vec<_> = self.sources.iter().map(|s| s.status.clone()).collect();
-        self.use_adapter(pick(&statuses, self.preferred, current), current);
-        self.confirm_off = None;
-        self.action = Action::None;
-    }
-
-    fn use_adapter(&mut self, id: Option<AdapterId>, before: Option<AdapterId>) {
-        self.current = self.sources.iter().position(|s| Some(s.status.id) == id).unwrap_or(0);
-        if id != before {
-            self.selected = None;
-            self.relearn();
-            self.last_scan = None;
-            self.scanning = false;
-            let _ = self.worker.commands.send(Command::Select(id));
-        }
-    }
-
-    fn adopt(&mut self, adapters: Vec<Adapter>) {
-        for a in adapters {
-            let Some(s) = self.sources.iter_mut().find(|s| s.status.id == a.id) else {
-                continue;
-            };
-            s.error = None;
-            match a.result {
-                Ok(list) => model::merge(&mut s.networks, &list),
-                Err(e) => s.error = Some(e),
-            }
-            for n in &s.networks {
-                if !s.seen.contains(&(n.band, n.bssid)) {
-                    s.seen.push((n.band, n.bssid));
-                }
-            }
-        }
-        if !self.band_chosen
-            && let Some(s) = self.sources.get(self.current)
-        {
-            let connected = s.networks.iter().find(|n| n.connected).map(|n| n.band);
-            let any = BANDS.into_iter().find(|b| s.networks.iter().any(|n| n.band == *b));
-            if let Some(band) = connected.or(any) {
-                self.band = band;
-                self.band_chosen = true;
-            }
-        }
-    }
-
-    /// Start the movement experiment over, if it is on.
-    fn relearn(&mut self) {
-        self.last_motion = None;
-        if let Some(d) = &mut self.motion {
-            *d = Detector::default();
-        }
-    }
-
-    fn set_motion(&mut self, on: bool) {
-        self.motion = on.then(Detector::default);
-        self.last_motion = None;
-        let _ = self.worker.commands.send(Command::Motion(on));
-    }
-
-    fn act(&mut self, command: Command) {
-        self.action = Action::Busy;
-        let _ = self.worker.commands.send(command);
-    }
-
-    /// Turning WiFi off drops its connection, so ask first if there is one.
-    fn turn_off(&mut self) {
-        let status = &self.sources[self.current].status;
-        if status.connected {
-            self.confirm_off = Some(status.id);
-        } else {
-            self.act(Command::Radio(status.id, false));
-        }
-    }
-
     fn confirm_dialog(&mut self, ctx: &egui::Context) {
-        let Some(id) = self.confirm_off else { return };
+        if self.session.confirm_off.is_none() {
+            return;
+        }
         let mut answer = None;
         let modal = egui::Modal::new(egui::Id::unique("confirm_off")).show(ctx, |ui| {
             ui.set_width(380.0);
@@ -334,63 +73,19 @@ impl App {
         if modal.should_close() {
             answer = Some(false);
         }
-        if let Some(yes) = answer {
-            self.confirm_off = None;
-            if yes {
-                self.act(Command::Radio(id, false));
-            }
+        match answer {
+            Some(true) => self.session.confirm(),
+            Some(false) => self.session.confirm_off = None,
+            None => {}
         }
-    }
-
-    fn name(&self, n: &Network) -> String {
-        let hidden = n.ssid.is_empty();
-        if self.hide_names {
-            let id = self.sources[self.current].seen.iter().position(|(_, b)| *b == n.bssid);
-            let id = id.unwrap_or(0) + 1;
-            return if hidden {
-                t!("network.hidden", id = id).into_owned()
-            } else {
-                t!("network.masked", n = id).into_owned()
-            };
-        }
-        match self.aliases.get(&n.bssid).map(|a| a.trim()).filter(|a| !a.is_empty()) {
-            Some(alias) if hidden => alias.into(),
-            Some(alias) => format!("{} · {alias}", n.ssid),
-            None if hidden => {
-                let id = format!("{:02x}:{:02x}", n.bssid[4], n.bssid[5]);
-                t!("network.hidden", id = id).into_owned()
-            }
-            None => n.ssid.clone(),
-        }
-    }
-
-    /// What is known about the access point: for hidden networks the network it
-    /// probably belongs to, then maker and model.
-    fn device(&self, i: usize, groups: &[usize]) -> String {
-        let networks = &self.sources[self.current].networks;
-        let n = &networks[i];
-        let kin = advice::kin(networks, groups, i).map(|k| &networks[k]);
-        let mut parts = Vec::new();
-        if n.ssid.is_empty()
-            && let Some(k) = kin
-        {
-            parts.push(t!("device.kin", name = self.name(k)).into_owned());
-        }
-        // Extra networks often have a made-up address and no details of their own.
-        let maker = n.maker.as_ref().or(kin.and_then(|k| k.maker.as_ref()));
-        parts.extend(maker.cloned());
-        if !self.hide_names {
-            parts.extend(n.model.as_ref().or(kin.and_then(|k| k.model.as_ref())).cloned());
-        }
-        parts.join(" · ")
     }
 
     /// Name of the adapter in use; a menu when there is a choice.
     fn adapter_menu(&mut self, ui: &mut Ui) {
-        let Some(current) = self.sources.get(self.current).map(|s| s.status.clone()) else {
+        let Some(current) = self.session.source().map(|s| s.status.clone()) else {
             return;
         };
-        if self.sources.len() + self.disabled.len() < 2 {
+        if self.session.sources.len() + self.session.disabled.len() < 2 {
             ui.colored_label(MUTED, &current.name).on_hover_text(describe(&current));
             return;
         }
@@ -401,14 +96,14 @@ impl App {
             .truncate()
             .selected_text(&current.name)
             .show_ui(ui, |ui| {
-                for s in &self.sources {
+                for s in &self.session.sources {
                     let text = format!("{}\n{}", s.status.name, describe(&s.status));
                     ui.selectable_value(&mut chosen, s.status.id, text);
                 }
-                for d in &self.disabled {
+                for d in &self.session.disabled {
                     let text = format!("{}\n{}", d.name, t!("adapter.enable"));
                     let item = egui::Button::selectable(false, RichText::new(text).color(MUTED));
-                    if ui.add_enabled(self.action != Action::Busy, item).clicked() {
+                    if ui.add_enabled(self.session.action != Action::Busy, item).clicked() {
                         enable = Some(d.instance.clone());
                     }
                 }
@@ -416,12 +111,10 @@ impl App {
             .response
             .on_hover_text(t!("adapter.help"));
         if chosen != current.id {
-            self.preferred = Some(chosen);
-            self.action = Action::None;
-            self.use_adapter(Some(chosen), Some(current.id));
+            self.session.choose_adapter(chosen);
         }
         if let Some(instance) = enable {
-            self.act(Command::Enable(instance));
+            self.session.act(Command::Enable(instance));
         }
     }
 
@@ -429,12 +122,12 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new("WiSAK").size(22.0).strong());
             self.adapter_menu(ui);
-            let on = self.sources.get(self.current).is_some_and(|s| s.status.radio == Radio::On);
+            let on = self.session.radio_on();
             if on {
                 let button = egui::Button::new(t!("radio.turn_off")).small();
-                let button = ui.add_enabled(self.action != Action::Busy, button);
+                let button = ui.add_enabled(self.session.action != Action::Busy, button);
                 if button.on_hover_text(t!("radio.turn_off_help")).clicked() {
-                    self.turn_off();
+                    self.session.turn_off();
                 }
                 self.action_result(ui);
             }
@@ -453,20 +146,18 @@ impl App {
                     lang.activate();
                     theme::set_fonts(ui.ctx(), lang);
                 }
-                ui.checkbox(&mut self.hide_names, t!("header.hide_names"))
+                ui.checkbox(&mut self.session.hide_names, t!("header.hide_names"))
                     .on_hover_text(t!("header.hide_names_help"));
-                if ui.checkbox(&mut self.paused, t!("header.pause")).changed() {
-                    let _ = self.worker.commands.send(Command::Pause(self.paused));
-                    if self.paused && self.motion.is_some() {
-                        self.set_motion(false);
-                    }
+                let mut paused = self.session.paused;
+                if ui.checkbox(&mut paused, t!("header.pause")).changed() {
+                    self.session.set_paused(paused);
                 }
                 let button = egui::Button::new(t!("header.scan_now"));
-                if ui.add_enabled(on && !self.scanning, button).clicked() {
-                    let _ = self.worker.commands.send(Command::ScanNow);
+                if ui.add_enabled(on && !self.session.scanning, button).clicked() {
+                    self.session.scan_now();
                 }
-                let (color, text) = match self.last_scan {
-                    _ if self.scanning => (GREEN, t!("header.scanning")),
+                let (color, text) = match self.session.last_scan {
+                    _ if self.session.scanning => (GREEN, t!("header.scanning")),
                     Some(at) if on => (MUTED, t!("header.updated", secs = at.elapsed().as_secs())),
                     _ => (MUTED, "".into()),
                 };
@@ -476,51 +167,22 @@ impl App {
     }
 
     fn action_result(&self, ui: &mut Ui) {
-        let text = match &self.action {
-            Action::None => return,
-            Action::Busy => return drop(ui.spinner()),
-            Action::Failed(ActionError::Enable(EnableError::Cancelled)) => t!("action.cancelled"),
-            Action::Failed(ActionError::Enable(EnableError::Failed(code))) => {
-                t!("action.failed", code = code)
-            }
-            Action::Failed(ActionError::Radio(ScanError::Os(code))) => {
-                t!("action.failed", code = code)
-            }
-            Action::Failed(ActionError::Radio(_)) => t!("action.failed_plain"),
-        };
-        ui.colored_label(AMBER, text);
+        if self.session.action == Action::Busy {
+            ui.spinner();
+        } else if let Some(text) = self.session.action_failure() {
+            ui.colored_label(AMBER, text);
+        }
     }
 
     /// Explains why there is nothing to show. Returns false when all is well.
     fn problem(&mut self, ui: &mut Ui) -> bool {
-        let source = self.sources.get(self.current);
-        let error = self.error.as_ref().or(source.and_then(|s| s.error.as_ref()));
-        let radio = source.map(|s| (s.status.id, s.status.radio));
-        let (title, detail) = match (error, radio) {
-            (_, Some((_, Radio::Off))) => (t!("problem.radio"), t!("problem.radio_detail")),
-            (_, Some((_, Radio::HardwareOff))) => {
-                (t!("problem.radio"), t!("problem.switch_detail"))
-            }
-            // The state is about to follow; the scan just noticed it first.
-            (Some(ScanError::RadioOff), _) => (t!("problem.radio"), "".into()),
-            (Some(ScanError::LocationDenied), _) => (t!("problem.location"), location_detail()),
-            (Some(ScanError::ServiceStopped), _) => {
-                (t!("problem.service"), t!("problem.service_detail"))
-            }
-            (Some(ScanError::Unsupported), _) => (t!("problem.platform"), "".into()),
-            (Some(ScanError::Os(code)), _) => (t!("problem.other", code = code), "".into()),
-            (None, None) if !self.detected => (t!("problem.detecting"), "".into()),
-            (None, None) if !self.disabled.is_empty() => {
-                (t!("problem.disabled"), t!("problem.disabled_detail"))
-            }
-            (None, None) => (t!("problem.no_adapter"), t!("problem.no_adapter_detail")),
-            (None, Some(_)) if self.last_scan.is_none() => (t!("problem.first_scan"), "".into()),
-            (None, Some(_)) => return false,
-        };
+        let Some((title, detail)) = self.session.problem() else { return false };
+        let error = self.session.failure();
+        let radio = self.session.source().map(|s| (s.status.id, s.status.radio));
         let location =
             radio.is_some_and(|r| r.1 == Radio::On) && error == Some(&ScanError::LocationDenied);
         let mut command = None;
-        let idle = self.action != Action::Busy;
+        let idle = self.session.action != Action::Busy;
         card(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.label(RichText::new(title).size(17.0).strong());
@@ -537,7 +199,7 @@ impl App {
                 }
             }
             if radio.is_none() && error.is_none() {
-                for d in &self.disabled {
+                for d in &self.session.disabled {
                     ui.horizontal(|ui| {
                         let button = egui::Button::new(t!("problem.enable"));
                         if ui.add_enabled(idle, button).clicked() {
@@ -552,35 +214,25 @@ impl App {
             }
         });
         if let Some(c) = command {
-            self.act(c);
+            self.session.act(c);
         }
         true
     }
 
     fn band_tabs(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            let source = &self.sources[self.current];
             for band in BANDS {
-                let count = source.networks.iter().filter(|n| n.band == band).count();
-                let blind = band == Band::Ghz6 && source.status.cannot_see_6ghz() && count == 0;
-                let text = if blind {
-                    t!("band.tab_blind", band = band.label())
-                } else {
-                    t!("band.tab", band = band.label(), n = count)
-                };
-                if ui.selectable_label(self.band == band, RichText::new(text).size(15.0)).clicked()
-                {
-                    self.band = band;
-                    self.band_chosen = true;
-                    self.selected = None;
+                let text = RichText::new(self.session.band_label(band)).size(15.0);
+                if ui.selectable_label(self.session.band == band, text).clicked() {
+                    self.session.choose_band(band);
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let mut on = self.motion.is_some();
+                let mut on = self.session.motion.is_some();
                 let toggle = egui::Checkbox::new(&mut on, t!("motion.toggle"));
-                let toggle = ui.add_enabled(!self.paused, toggle);
+                let toggle = ui.add_enabled(!self.session.paused, toggle);
                 if toggle.on_hover_text(t!("motion.help")).changed() {
-                    self.set_motion(on);
+                    self.session.set_motion(on);
                 }
             });
         });
@@ -588,130 +240,73 @@ impl App {
 
     /// The movement experiment in one line.
     fn motion(&mut self, ui: &mut Ui) {
-        let Some(d) = &self.motion else { return };
-        let shown = self.last_motion.is_some_and(|t| t.elapsed() < MOVING_SHOWN);
-        let (color, text) = match d.state() {
-            _ if shown => (AMBER, t!("motion.moving")),
-            motion::State::Moving => (AMBER, t!("motion.moving")),
-            motion::State::Still => (GREEN, t!("motion.still")),
-            motion::State::Learning(done) => {
-                let percent = (done * 100.0) as u32;
-                (MUTED, t!("motion.learning", percent = percent))
-            }
-            motion::State::Waiting => (MUTED, t!("motion.waiting")),
-        };
+        let Some(d) = &self.session.motion else { return };
+        let Some((mood, text)) = self.session.motion_text() else { return };
         let mut again = false;
         card(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 chart::activity(ui, d.history());
-                ui.colored_label(color, RichText::new(text).strong());
-                if let Some(at) = self.last_motion.filter(|_| !shown) {
-                    let secs = at.elapsed().as_secs();
-                    ui.colored_label(
-                        MUTED,
-                        if secs < 60 {
-                            t!("motion.last_secs", n = secs)
-                        } else {
-                            t!("motion.last_mins", n = secs / 60)
-                        },
-                    );
+                ui.colored_label(paint(mood), RichText::new(text).strong());
+                if let Some(last) = self.session.motion_last() {
+                    ui.colored_label(MUTED, last);
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let button = ui.small_button(t!("motion.relearn"));
                     again = button.on_hover_text(t!("motion.relearn_help")).clicked();
                 });
             });
-            let mut note = t!("motion.warning").into_owned();
-            if d.source() == Some(motion::Source::Scan) {
-                note = format!("{note} {}", t!("motion.slow"));
-            }
-            ui.colored_label(MUTED, note);
+            ui.colored_label(MUTED, self.session.motion_note());
         });
         if again {
-            self.relearn();
+            self.session.relearn();
         }
     }
 
     fn content(&mut self, ui: &mut Ui) {
         self.band_tabs(ui);
         self.motion(ui);
-        let source = &self.sources[self.current];
-        let color = |n: &Network| {
-            let i = {
-                let mut band = source.seen.iter().filter(|(b, _)| *b == n.band);
-                band.position(|(_, b)| *b == n.bssid).unwrap_or(0)
-            };
-            SERIES[i % SERIES.len()]
-        };
+        let source = &self.session.sources[self.session.current];
+        let color = |n: &Network| SERIES[self.session.color(n) % SERIES.len()];
         let groups = advice::groups(&source.networks);
-        // (index, others overlapping it) of the networks in this band.
-        let mut rows: Vec<(usize, usize)> = (0..source.networks.len())
-            .filter(|i| source.networks[*i].band == self.band)
-            .map(|i| (i, advice::overlaps(&source.networks, &groups, i)))
-            .collect();
+        let mut rows = self.session.in_band(&groups);
 
         if rows.is_empty() {
             card(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                ui.label(match self.band {
-                    Band::Ghz6 if source.status.cannot_see_6ghz() => {
-                        t!("band.blind_6")
-                    }
-                    Band::Ghz6 => t!("band.empty_6"),
-                    _ => t!("band.empty"),
-                });
+                ui.label(self.session.band_empty());
             });
             return;
         }
 
         let items: Vec<Item> = rows
             .iter()
-            .map(|(i, _)| (&source.networks[*i], self.device(*i, &groups)))
-            .map(|(n, device)| Item { network: n, color: color(n), name: self.name(n), device })
+            .map(|(i, _)| (&source.networks[*i], self.session.device(*i, &groups)))
+            .map(|(n, device)| Item {
+                network: n,
+                color: color(n),
+                name: self.session.name(n),
+                device,
+            })
             .collect();
-        let wanted = |n: &Network| match self.selected {
-            Some(id) => n.bssid == id,
-            None => n.connected,
-        };
-        let target = source.networks.iter().position(|n| n.band == self.band && wanted(n));
-        let advice = advice::advise(&source.networks, &groups, self.band, target);
+        let target = self.session.target();
+        let advice = advice::advise(&source.networks, &groups, self.session.band, target);
         let suggested = advice.better().map(|r| r.span);
         let height = (ui.available_height() * 0.42).max(200.0);
-        let clicked =
-            card(ui, |ui| chart::show(ui, height, self.band, &items, self.selected, suggested));
+        let clicked = card(ui, |ui| {
+            chart::show(ui, height, self.session.band, &items, self.session.selected, suggested)
+        });
         card(ui, |ui| self.advice(ui, &advice, target, &groups));
 
-        let needle = self.filter.trim().to_lowercase();
-        rows.retain(|(i, _)| {
-            let n = &source.networks[*i];
-            needle.is_empty()
-                || self.name(n).to_lowercase().contains(&needle)
-                || n.bssid_label(self.hide_names).contains(&needle)
-                || self.device(*i, &groups).to_lowercase().contains(&needle)
-        });
-        let (key, ascending) = self.sort;
-        rows.sort_by(|a, b| {
-            let (x, y) = (&source.networks[a.0], &source.networks[b.0]);
-            let order = match key {
-                SortKey::Name => self.name(x).to_lowercase().cmp(&self.name(y).to_lowercase()),
-                SortKey::Channel => x.primary.cmp(&y.primary),
-                SortKey::Width => x.span.width.cmp(&y.span.width),
-                SortKey::Signal => x.rssi.cmp(&y.rssi),
-                SortKey::Overlap => a.1.cmp(&b.1),
-                SortKey::Busy => x.busy().cmp(&y.busy()),
-                SortKey::Generation => x.generation.cmp(&y.generation),
-                SortKey::Security => x.security.cmp(y.security),
-            };
-            let order = if ascending { order } else { order.reverse() };
-            // A fixed second key keeps equal rows from swapping between scans.
-            if order == Ordering::Equal { x.bssid.cmp(&y.bssid) } else { order }
-        });
+        self.session.arrange(&mut rows, &groups);
 
-        let mut selected = self.selected;
-        let mut sort = self.sort;
-        let mut filter = std::mem::take(&mut self.filter);
-        let mut alias = self.selected.map(|id| self.aliases.get(&id).cloned().unwrap_or_default());
+        let mut selected = self.session.selected;
+        let mut sort = self.session.sort;
+        let mut filter = self.session.filter.clone();
+        let mut alias = self
+            .session
+            .selected
+            .map(|id| self.session.aliases.get(&id).cloned().unwrap_or_default());
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(t!("table.title")).strong());
@@ -721,7 +316,7 @@ impl App {
                 );
                 ui.add_space(12.0);
                 match &mut alias {
-                    _ if self.hide_names => {}
+                    _ if self.session.hide_names => {}
                     Some(alias) => {
                         ui.label(t!("alias.label")).on_hover_text(t!("alias.help"));
                         ui.add(
@@ -736,21 +331,21 @@ impl App {
             });
             self.table(ui, &rows, &groups, &color, &mut selected, &mut sort);
         });
-        self.filter = filter;
-        if let (Some(id), Some(alias)) = (self.selected, alias) {
+        self.session.filter = filter;
+        if let (Some(id), Some(alias)) = (self.session.selected, alias) {
             if alias.is_empty() {
-                self.aliases.remove(&id);
+                self.session.aliases.remove(&id);
             } else {
-                self.aliases.insert(id, alias);
+                self.session.aliases.insert(id, alias);
             }
         }
-        self.sort = sort;
-        self.selected = clicked.unwrap_or(selected);
+        self.session.sort = sort;
+        self.session.selected = clicked.unwrap_or(selected);
     }
 
     /// What to do, then the best three channels with the reason for each.
     fn advice(&self, ui: &mut Ui, advice: &Advice, target: Option<usize>, groups: &[usize]) {
-        let networks = &self.sources[self.current].networks;
+        let networks = &self.session.sources[self.session.current].networks;
         ui.set_min_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 5.0;
         ui.horizontal_wrapped(|ui| {
@@ -763,42 +358,19 @@ impl App {
                 ui.colored_label(MUTED, t!("advice.pick", width = advice.width));
                 return;
             };
-            let name = self.name(&networks[i]);
+            let name = self.session.name(&networks[i]);
             let place = t!("advice.now", name = name, channel = now.channel);
             ui.label(place);
             crowding(ui, now);
-            match advice.better() {
-                Some(best) => {
-                    ui.colored_label(GREEN, t!("advice.switch", channel = channels(best)))
-                }
-                None => ui.colored_label(GREEN, t!("advice.stay")),
-            };
-            let siblings = groups.iter().filter(|g| **g == groups[i]).count() - 1;
-            if siblings > 0 {
-                ui.colored_label(MUTED, t!("advice.siblings", n = siblings));
-            }
-            if self.band == Band::Ghz2 && networks[i].span.width > 20 {
-                ui.colored_label(AMBER, t!("advice.narrow"));
+            for (mood, text) in self.session.verdict(advice, i, groups) {
+                ui.colored_label(paint(mood), text);
             }
         });
         egui::Grid::new("advice").num_columns(3).spacing([18.0, 4.0]).show(ui, |ui| {
             for r in advice.ranking.iter().take(3) {
                 ui.label(t!("advice.channel", channel = channels(r)));
                 crowding(ui, r);
-                let mut why = match r.strongest {
-                    None => t!("advice.nobody").into_owned(),
-                    Some(s) => t!(
-                        "advice.neighbors",
-                        n = r.neighbors,
-                        name = self.name(&networks[s]),
-                        rssi = networks[s].rssi
-                    )
-                    .into_owned(),
-                };
-                if r.dfs {
-                    why = format!("{why} · {}", t!("advice.dfs"));
-                }
-                ui.colored_label(MUTED, why);
+                ui.colored_label(MUTED, self.session.reason(r));
                 ui.end_row();
             }
         });
@@ -865,7 +437,7 @@ impl App {
             .body(|body| {
                 body.rows(26.0, rows.len(), |mut row| {
                     let (i, overlap) = rows[row.index()];
-                    let n = &self.sources[self.current].networks[i];
+                    let n = &self.session.sources[self.session.current].networks[i];
                     row.set_selected(*selected == Some(n.bssid));
                     let text = if n.missed > 0 { MUTED } else { theme::TEXT };
                     let plain = |ui: &mut Ui, s: String| {
@@ -874,7 +446,7 @@ impl App {
                     row.col(|ui| {
                         ui.add_space(4.0);
                         chart::swatch(ui, color(n), n.connected);
-                        let mut name = self.name(n);
+                        let mut name = self.session.name(n);
                         if n.connected {
                             name = t!("network.connected", name = name).into_owned();
                         }
@@ -897,9 +469,9 @@ impl App {
                         let label = RichText::new(n.security).color(color);
                         ui.add(egui::Label::new(label).selectable(false));
                     });
-                    row.col(|ui| plain(ui, n.bssid_label(self.hide_names)));
+                    row.col(|ui| plain(ui, n.bssid_label(self.session.hide_names)));
                     row.col(|ui| {
-                        let device = self.device(i, groups);
+                        let device = self.session.device(i, groups);
                         let (shown, tip) = if !device.is_empty() {
                             (device.clone(), device)
                         } else if vendor::is_local(n.bssid) {
@@ -915,19 +487,6 @@ impl App {
                     }
                 });
             });
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn location_detail() -> std::borrow::Cow<'static, str> {
-    t!("problem.location_detail")
-}
-
-#[cfg(target_os = "macos")]
-fn location_detail() -> std::borrow::Cow<'static, str> {
-    match scan::permission() {
-        scan::Permission::NotAnApp => t!("problem.location_app"),
-        _ => t!("problem.location_mac"),
     }
 }
 
@@ -961,43 +520,18 @@ fn location_button(ui: &mut Ui) {
     }
 }
 
-/// One "BSSID in hex, tab, name" per line.
-fn write_aliases(aliases: &BTreeMap<[u8; 6], String>) -> String {
-    let line = |(id, name): (&[u8; 6], &String)| {
-        let id: String = id.iter().map(|b| format!("{b:02x}")).collect();
-        let name: String = name.chars().filter(|c| !c.is_control()).collect();
-        format!("{id}\t{}\n", name.trim())
-    };
-    aliases.iter().map(line).collect()
-}
-
-fn read_aliases(text: &str) -> BTreeMap<[u8; 6], String> {
-    let line = |l: &str| {
-        let (id, name) = l.split_once('\t')?;
-        let id = u64::from_str_radix(id, 16).ok()?.to_be_bytes();
-        let bssid = id.last_chunk::<6>()?;
-        (!name.is_empty()).then(|| (*bssid, name.to_string()))
-    };
-    text.lines().filter_map(line).collect()
-}
-
-/// "36", or "36 (36–48)" for a block of several channels.
-fn channels(r: &Rating) -> String {
-    if r.first == r.last {
-        r.channel.to_string()
-    } else {
-        format!("{} ({}–{})", r.channel, r.first, r.last)
-    }
-}
-
 fn crowding(ui: &mut Ui, r: &Rating) {
-    let (color, text) = match r.crowding() {
-        Crowding::Free => (GREEN, t!("crowding.free")),
-        Crowding::Low => (GREEN, t!("crowding.low")),
-        Crowding::Medium => (AMBER, t!("crowding.medium")),
-        Crowding::High => (RED, t!("crowding.high")),
-    };
-    ui.colored_label(color, text);
+    let (mood, text) = session::crowding(r);
+    ui.colored_label(paint(mood), text);
+}
+
+fn paint(mood: Mood) -> Color32 {
+    match mood {
+        Mood::Good => GREEN,
+        Mood::Warn => AMBER,
+        Mood::Bad => RED,
+        Mood::Quiet => MUTED,
+    }
 }
 
 fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -1013,13 +547,13 @@ fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 impl eframe::App for App {
     /// Also runs while the window is minimized, when `ui` does not.
     fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.receive();
+        self.session.receive();
         // Scan as soon as location is allowed instead of at the next interval.
         #[cfg(target_os = "macos")]
         {
             let allowed = scan::permission() == scan::Permission::Allowed;
             if allowed && !self.location_allowed {
-                let _ = self.worker.commands.send(Command::ScanNow);
+                self.session.scan_now();
             }
             self.location_allowed = allowed;
         }
@@ -1040,46 +574,9 @@ impl eframe::App for App {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string("lang", self.lang.code().into());
-        if let Some(id) = self.preferred {
+        if let Some(id) = self.session.preferred {
             storage.set_string("adapter", format!("{id:x}"));
         }
-        storage.set_string("aliases", write_aliases(&self.aliases));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use wisak::ie::Generation;
-
-    fn adapter(id: AdapterId, generation: Generation, radio: Radio) -> AdapterStatus {
-        let name = String::new();
-        AdapterStatus { id, name, generation: Some(generation), six: None, radio, connected: false }
-    }
-
-    #[test]
-    fn aliases_survive_a_restart() {
-        let aliases = BTreeMap::from([
-            ([2, 0, 0, 0, 0, 1], "客廳路由器".to_string()),
-            ([0xfe, 0, 0, 0, 0, 2], "Camera 2".to_string()),
-        ]);
-        assert_eq!(read_aliases(&write_aliases(&aliases)), aliases);
-        assert!(read_aliases("nonsense\nzz\tname\n020000000001\t").is_empty());
-    }
-
-    #[test]
-    fn picks_an_adapter() {
-        let old = adapter(1, Generation::Wifi5, Radio::On);
-        let new = adapter(2, Generation::Wifi7, Radio::On);
-        let both = [old.clone(), new];
-        assert_eq!(pick(&both, None, None), Some(2));
-        // Plugging in a newer one does not switch away from the one in use.
-        assert_eq!(pick(&both, None, Some(1)), Some(1));
-        // The user's choice wins, also when it comes back after unplugging.
-        assert_eq!(pick(&both, Some(2), Some(1)), Some(2));
-        assert_eq!(pick(&both[..1], Some(2), Some(2)), Some(1));
-        // One that is on beats a newer one that is off.
-        assert_eq!(pick(&[old, adapter(2, Generation::Wifi7, Radio::Off)], None, None), Some(1));
-        assert_eq!(pick(&[], Some(2), Some(1)), None);
+        storage.set_string("aliases", write_aliases(&self.session.aliases));
     }
 }

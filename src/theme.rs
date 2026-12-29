@@ -6,7 +6,7 @@ use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals,
 };
 
-use crate::i18n::Lang;
+use wisak::i18n::Lang;
 
 pub const BG: Color32 = Color32::from_rgb(0x0f, 0x13, 0x1a);
 pub const CARD: Color32 = Color32::from_rgb(0x18, 0x1e, 0x28);

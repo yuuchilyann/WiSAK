@@ -7,7 +7,8 @@ use std::path::PathBuf;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=assets/wisak.ico");
-    if env::var_os("CARGO_CFG_WINDOWS").is_none() {
+    // Only the window has an icon.
+    if env::var_os("CARGO_CFG_WINDOWS").is_none() || env::var_os("CARGO_FEATURE_GUI").is_none() {
         return;
     }
     let var = |name: &str| env::var(name).unwrap();
