@@ -935,6 +935,22 @@ mod tests {
     }
 
     #[test]
+    fn a_very_strong_network_keeps_its_name() {
+        let mut app = demo("");
+        app.run(Do::Band(Band::Ghz5));
+        let shown = |app: &mut App| {
+            let buf = draw(app, 100, 28);
+            let text: String = buf.content().iter().map(|c| c.symbol()).collect();
+            text.contains("Studio")
+        };
+        assert!(shown(&mut app));
+        let studio = |n: &&mut Network| n.ssid == "Studio";
+        app.session.sources.iter_mut().flat_map(|s| &mut s.networks).find(studio).unwrap().rssi =
+            -10;
+        assert!(shown(&mut app));
+    }
+
+    #[test]
     fn turning_off_a_connected_adapter_asks_first() {
         let mut app = demo("");
         press(&mut app, KeyCode::Char('w'));

@@ -274,13 +274,13 @@ impl Chart<'_> {
         let size = look::width(&text) as u16;
         let top = axis.y(n.rssi as f32);
         let mut at = centered(axis.plot, (a + b).div_ceil(2), top, size);
-        // No room left above: the name is still in the list.
-        while at.y == top || placed.iter().any(|p| p.intersects(at)) {
-            if at.y <= axis.plot.y {
-                return;
-            }
-            at.y -= 1;
-        }
+        // With no room above, as for a very strong signal, just below the top
+        // edge; with none there either, the name is still in the list.
+        let above = (axis.plot.y..top).rev();
+        let below = top + 1..(top + 3).min(axis.plot.bottom());
+        let free = |y: &u16| !placed.iter().any(|p| p.intersects(Rect { y: *y, ..at }));
+        let Some(y) = above.chain(below).find(free) else { return };
+        at.y = y;
         let style = Style::new().fg(look::mix(CARD, item.color, self.strength(n)));
         let bold = self.selected == Some(n.bssid) || n.connected;
         // A little room on both sides, where there is any.
