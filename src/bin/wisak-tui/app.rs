@@ -41,6 +41,8 @@ pub enum Do {
     LocationSettings,
     Language,
     Menu,
+    /// Go to this line of the menu.
+    MenuLine(usize),
     Close,
     Confirm,
     Quit,
@@ -373,6 +375,7 @@ impl App {
                 self.lang.activate();
             }
             Do::Menu => self.menu = if self.menu.is_none() { Some(0) } else { None },
+            Do::MenuLine(line) => self.menu = Some(line),
             Do::Close => {
                 self.menu = None;
                 s.confirm_off = None;

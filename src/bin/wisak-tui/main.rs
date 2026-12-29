@@ -57,7 +57,7 @@ fn main() -> ExitCode {
     match run(look, lang, hide, demo) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("The terminal failed: {e}");
+            eprintln!("{}", t!("tui.failed", error = e));
             ExitCode::FAILURE
         }
     }
