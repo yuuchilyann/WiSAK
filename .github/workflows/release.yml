@@ -1,7 +1,8 @@
 name: Release
 
-# Pushing a tag such as v0.1.0 builds the packages and creates a draft
-# release; the owner reviews it and publishes it on GitHub. Started by hand it
+# A tag such as v0.1.0 builds the packages. If the tag came from publishing a
+# release on GitHub, they are added to it; otherwise this creates a draft for
+# the owner to review and publish. Started by hand it
 # only builds the packages, to try them out, and creates no release.
 on:
   push:
@@ -54,8 +55,13 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Create a draft release
+      - name: Add the packages to the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$TAG" dist/* --draft --verify-tag --title "WiSAK $TAG" --generate-notes
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --draft --verify-tag --title "WiSAK $TAG" --generate-notes
+          fi

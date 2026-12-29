@@ -38,7 +38,7 @@
 | M3 | 同一台基地台合併、擁擠分數、頻道建議；頻道圖以深淺區分主頻道與延伸頻寬 | 🚧 程式完成，以模擬資料測試與截圖確認；待實機確認 |
 | M3.1 | 分辨隱藏網路：以位址末段編號、標示可能同一台的網路、顯示廠牌與機型、可自訂名稱 | 🚧 程式完成，以模擬資料測試與截圖確認；待實機確認 |
 | M3.2 | 附帶的小實驗：由訊號強弱起伏猜測「好像有人在動」。預設關閉，不做 CSI、額外硬體、通知或保全用途 | 🚧 程式完成，使用者實機確認對動作有反應（2026-12-28）；靜置時的誤報率待確認 |
-| M4 | 圖示、打包（Windows、macOS）、CI、公開儲存庫，發佈 v0.1.0 | 🚧 圖示、說明、授權清單、打包腳本與 CI 設定已備妥；CI 三個工作在私人儲存庫通過（2026-12-28）；尚未公開 |
+| M4 | 圖示、打包（Windows、macOS）、CI、公開儲存庫，發佈 v0.1.0 | 🚧 圖示、說明、授權清單、打包腳本與 CI 設定已備妥；儲存庫已公開，CI 通過（2026-12-29）；v0.1.0 先以預覽版發佈，下載檔實機試用後改為正式版 |
 | M5 | macOS 掃描與定位授權，納入 v0.1.0 | ✅ 掃描、WiFi 開關、訊號讀取、定位授權與 App 打包腳本完成，使用者在 MacBook Air 實測沒有問題，動靜偵測也可使用（2026-12-28），重開 App 不需要重新允許定位 |
 | M6 | 訊號時間圖、換頻道前後比較、匯出 | |
 | M7 | 走動測試，之後再評估熱圖 | |
@@ -90,7 +90,7 @@ Windows 只提供主頻道的中心頻率，頻寬由廣播資料解析。解析
 ## 公開與發佈
 
 - `.github/workflows/ci.yml`：x64 建置與 Clippy 在 `windows-latest`；測試在 `windows-11-arm`，因為 Windows Server 通常沒有 `wlanapi.dll`，程式無法啟動。macOS 執行測試與 Clippy，並解開打包檔、檢查簽章、開啟 App。
-- `.github/workflows/release.yml`：推送 `v*` 標籤後建置並建立**草稿**發佈，由使用者檢查後自行發佈；從 Actions 頁面手動執行則只打包、不建立發佈。Windows 與 macOS 分開建置，都成功才建立草稿。
+- `.github/workflows/release.yml`：出現 `v*` 標籤時建置。若標籤來自在 GitHub 上發佈的版本，下載檔會加進該版本；否則建立**草稿**，由使用者檢查後自行發佈；從 Actions 頁面手動執行則只打包、不建立發佈。Windows 與 macOS 分開建置，都成功才建立草稿。
 - `scripts/package.ps1`：產生 `dist\wisak-<版本>-windows-x64.zip` 與 SHA-256。`scripts/package-macos.sh`：產生 `dist/wisak-<版本>-macos-universal.zip`，Intel 與 Apple 晶片通用。
 - `THIRD-PARTY-LICENSES.txt`：隨執行檔附上的第三方授權，相依套件變動後以 `python scripts/licenses.py` 重新產生，CI 會檢查是否過期。
 - `docs/images/` 只放 `--demo` 的截圖。
